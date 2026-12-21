@@ -275,8 +275,11 @@ jobs:
           The installer is not code-signed, so Windows SmartScreen warns before it runs.
           EOF
           )
+          # The tag goes on the branch's latest commit, not the one this build came from (named in the
+          # notes): if a later commit changed this workflow, GitHub refuses to let the workflow token
+          # create a tag on an older commit, as that would roll the workflow file back.
           gh release create "v$APP_VERSION" dist/* -R "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Bitwarden $VERSION (kyanet patched, build $BUILD)" --notes "$notes"
+            --target "$GITHUB_REF_NAME" --title "Bitwarden $VERSION (kyanet patched, build $BUILD)" --notes "$notes"
 
   report-failure:
     name: Report failure
