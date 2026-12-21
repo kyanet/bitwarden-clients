@@ -1,4 +1,4 @@
-# Bitwarden desktop (kyanet patched)
+# Bitwarden desktop for Windows (kyanet patched)
 
 公式の [bitwarden/clients](https://github.com/bitwarden/clients) のデスクトップ版（Windows）に、独自のパッチを当ててビルドした非公式版です。公式が更新されると、自動でパッチを当て直して追従します。
 
