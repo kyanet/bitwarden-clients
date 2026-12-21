@@ -51,7 +51,7 @@ describe("kyanet vault columns", () => {
     expect(formatKyanetDate(undefined)).toBe("");
   });
 
-  it("sorts websites by registrable domain, then hostname, with items without one last", () => {
+  it("sorts websites from the top-level domain down, with items without one last", () => {
     const items = [
       login(null),
       login("https://www.zeta.com/"),
@@ -60,16 +60,41 @@ describe("kyanet vault columns", () => {
       login("https://biz.example.co.jp/web/id/login"),
       login("https://alpha.com"),
       login("https://example.co.jp/"),
+      login("https://jfc.go.jp/"),
+      login("https://ipa.go.jp/"),
     ];
     const sorted = [...items].sort(sortByKyanetWebsite).map((c) => kyanetWebsite(c));
     expect(sorted).toEqual([
       "https://alpha.com",
+      "https://www.zeta.com/",
+      "https://example.co.jp/",
       "https://biz.example.co.jp/web/id/login",
       "https://direct.example.co.jp/login",
-      "https://example.co.jp/",
       "androidapp://jp.co.example.mobile",
-      "https://www.zeta.com/",
+      "https://ipa.go.jp/",
+      "https://jfc.go.jp/",
       undefined,
+    ]);
+  });
+
+  it("sorts URIs on the same host by the whole URI", () => {
+    const items = [login("https://example.com/register"), login("https://example.com/login")];
+    expect([...items].sort(sortByKyanetWebsite).map((c) => kyanetWebsite(c))).toEqual([
+      "https://example.com/login",
+      "https://example.com/register",
+    ]);
+  });
+
+  it("sorts IPv4 addresses after domains, in numeric order", () => {
+    const items = [
+      login("https://192.168.1.10/"),
+      login("https://zeta.com/"),
+      login("https://192.168.1.9/"),
+    ];
+    expect([...items].sort(sortByKyanetWebsite).map((c) => kyanetWebsite(c))).toEqual([
+      "https://zeta.com/",
+      "https://192.168.1.9/",
+      "https://192.168.1.10/",
     ]);
   });
 

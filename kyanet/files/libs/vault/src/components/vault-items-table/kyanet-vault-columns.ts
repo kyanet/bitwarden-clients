@@ -1,6 +1,5 @@
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { Utils } from "@bitwarden/common/platform/misc/utils";
-import { guessDomainFromAppUri } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
 import {
   CipherViewLike,
   CipherViewLikeUtils,
@@ -74,33 +73,53 @@ function compareMissingLast<T>(
   return compare(a, b);
 }
 
+/** The key the Website column sorts by: see {@link kyanetWebsiteSortKey}. */
+export interface KyanetWebsiteSortKey {
+  /** Host labels from the top-level domain down, or an app ID's labels as written. */
+  labels: string[];
+  /** The whole URI, to order URIs on the same host. */
+  uri: string;
+}
+
+const APP_URI = /^(androidapp|iosapp):\/\//;
+const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+
 /**
- * The key the Website column sorts by: the registrable domain first, so that a company's sites
- * sort together (`biz.example.co.jp` and `direct.example.co.jp` under `example.co.jp`), then the
- * hostname, then the whole URI. An Android or iOS app sorts under the domain guessed from its ID.
+ * The key the Website column sorts by: the hostname's labels from the top-level domain down
+ * (`direct.example.co.jp` → `jp`, `co`, `example`, `direct`), so that sites sort by top-level
+ * domain (all `go.jp` together), a site's subdomains sort right after it, then by the whole URI.
+ * An Android or iOS app ID is already written from the top-level domain down
+ * (`jp.co.example.app`), so its labels are used as they are, and it sorts among its company's
+ * sites. IPv4 addresses sort after every domain, in numeric order.
  */
-export function kyanetWebsiteSortKey(cipher: CipherViewLike): string[] | undefined {
+export function kyanetWebsiteSortKey(cipher: CipherViewLike): KyanetWebsiteSortKey | undefined {
   const uri = kyanetWebsite(cipher)?.trim().toLowerCase();
   if (!uri) {
     return undefined;
   }
-  const appDomain = guessDomainFromAppUri(uri);
-  if (appDomain != null) {
-    return [appDomain, "\uffff", uri]; // After the domain's websites.
+  const app = APP_URI.exec(uri);
+  if (app != null) {
+    return { labels: uri.slice(app[0].length).split(/[/?#]/)[0].split("."), uri };
   }
   const hostname = Utils.getHostname(uri) ?? uri;
-  const domain = Utils.getDomain(uri) ?? hostname;
-  return [domain, hostname, uri];
+  if (IPV4.test(hostname)) {
+    return {
+      labels: ["\uffff", ...hostname.split(".").map((octet) => octet.padStart(3, "0"))],
+      uri,
+    };
+  }
+  return { labels: hostname.split(".").reverse(), uri };
 }
 
-function compareKeys(a: string[], b: string[]): number {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const result = (a[i] ?? "").localeCompare(b[i] ?? "");
+/** Compares label by label; a host sorts before its own subdomains. */
+function compareKeys(a: KyanetWebsiteSortKey, b: KyanetWebsiteSortKey): number {
+  for (let i = 0; i < Math.min(a.labels.length, b.labels.length); i++) {
+    const result = a.labels[i].localeCompare(b.labels[i]);
     if (result !== 0) {
       return result;
     }
   }
-  return 0;
+  return a.labels.length - b.labels.length || a.uri.localeCompare(b.uri);
 }
 
 export const sortByKyanetWebsite = (a: CipherViewLike, b: CipherViewLike): number =>
