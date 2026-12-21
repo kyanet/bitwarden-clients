@@ -1,3 +1,4 @@
+import { getCustomIconImage } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
 import {
   CipherViewLike,
   CipherViewLikeUtils,
@@ -48,10 +49,38 @@ export function getFaviconFallbacks(cipher: CipherViewLike): string[] {
   return candidates;
 }
 
+/** [kyanet patch] The desktop app's bridge to fetch icons in its main process. */
+interface KyanetIconsBridge {
+  fetch(url: string): Promise<string | null>;
+}
+
+function getIconsBridge(): KyanetIconsBridge | undefined {
+  return (globalThis as { kyanetIcons?: KyanetIconsBridge }).kyanetIcons;
+}
+
 /**
- * [kyanet patch] Handles an icon image's error event by loading the next favicon fallback for the
- * cipher into the same image. Returns `true` when a fallback is being tried, and `false` when there
- * are none left, so that the caller can show the default icon.
+ * [kyanet patch] Returns the image URLs to try when a login's icon fails to load: the image set in
+ * its "icon" custom field (when that is a direct image URL), then its favicon fallbacks.
+ */
+export function getIconCandidates(cipher: CipherViewLike): string[] {
+  const customIcon = getCustomIconImage(cipher, null);
+  const candidates = customIcon != null && /^https?:\/\//i.test(customIcon) ? [customIcon] : [];
+  for (const fallback of getFaviconFallbacks(cipher)) {
+    if (!candidates.includes(fallback)) {
+      candidates.push(fallback);
+    }
+  }
+  return candidates;
+}
+
+/**
+ * [kyanet patch] Handles an icon image's error event by trying the login's other icon candidates
+ * in the same image. Returns `true` while a candidate is being tried, and `false` when there are
+ * none left, so that the caller can show the default icon.
+ *
+ * In the desktop app, the candidates are fetched by the main process and shown as `data:` URIs,
+ * since some sites stop their images from loading in other origins. Elsewhere, the image loads
+ * each candidate URL directly.
  */
 export function retryWithFaviconFallback(
   event: Event | null | undefined,
@@ -62,18 +91,62 @@ export function retryWithFaviconFallback(
     return false;
   }
 
-  const candidates = getFaviconFallbacks(cipher);
+  const candidates = getIconCandidates(cipher);
   const key = candidates.join(" ");
   // The image element is reused when the cipher changes, so start over for a new list.
-  const next =
-    image.dataset.kyanetFallbackKey === key ? Number(image.dataset.kyanetFallbackNext ?? "0") : 0;
-
-  if (next >= candidates.length) {
+  if (image.dataset.kyanetFallbackKey !== key) {
+    image.dataset.kyanetFallbackKey = key;
+    image.dataset.kyanetFallbackNext = "0";
+    delete image.dataset.kyanetFallbackDone;
+  }
+  if (image.dataset.kyanetFallbackDone != null) {
     return false;
   }
 
-  image.dataset.kyanetFallbackKey = key;
+  const bridge = getIconsBridge();
+  if (bridge != null) {
+    if (image.dataset.kyanetFallbackNext === "pending") {
+      return true;
+    }
+    image.dataset.kyanetFallbackNext = "pending";
+    void loadThroughBridge(bridge, image, key, candidates);
+    return true;
+  }
+
+  const next = Number(image.dataset.kyanetFallbackNext ?? "0");
+  if (next >= candidates.length) {
+    image.dataset.kyanetFallbackDone = "";
+    return false;
+  }
   image.dataset.kyanetFallbackNext = String(next + 1);
   image.src = candidates[next];
   return true;
+}
+
+async function loadThroughBridge(
+  bridge: KyanetIconsBridge,
+  image: HTMLImageElement,
+  key: string,
+  candidates: string[],
+): Promise<void> {
+  for (const candidate of candidates) {
+    let dataUri: string | null = null;
+    try {
+      dataUri = await bridge.fetch(candidate);
+    } catch {
+      dataUri = null;
+    }
+    if (image.dataset.kyanetFallbackKey !== key) {
+      return; // The image was reused for another cipher meanwhile.
+    }
+    if (dataUri != null && dataUri.startsWith("data:image/")) {
+      image.dataset.kyanetFallbackDone = "";
+      image.src = dataUri;
+      return;
+    }
+  }
+
+  // Nothing loaded: fire the error again, so that the component shows the default icon.
+  image.dataset.kyanetFallbackDone = "";
+  image.dispatchEvent(new Event("error"));
 }

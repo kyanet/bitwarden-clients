@@ -34,7 +34,7 @@ def write(root: Path, rel: str, text: str) -> None:
 
 def insert_import(ts: str, statement: str) -> str:
     """Adds an import statement after the last import at the top of a TypeScript file."""
-    imports = list(re.finditer(r'^import [^;]*? from "[^"]+";\n', ts, re.MULTILINE))
+    imports = list(re.finditer(r'^import (?:[^;]*? from )?"[^"]+";\n', ts, re.MULTILINE))
     if not imports:
         raise PatchError(f"no import statements found to add {statement!r} after")
     last = imports[-1]
@@ -153,11 +153,25 @@ def patch_icon_component(root: Path) -> None:
     write(root, ts_rel, ts)
 
 
+def patch_desktop_icon_fetcher(root: Path) -> None:
+    """Desktop: fetch icons in the main process, past sites' cross-origin image policies."""
+    main_rel = "apps/desktop/src/main.ts"
+    main = read(root, main_rel)
+    write(root, main_rel, insert_import(main, 'import "./main/kyanet-icons.main";'))
+
+    preload_rel = "apps/desktop/src/preload.ts"
+    preload = read(root, preload_rel)
+    if 'contextBridge.exposeInMainWorld("ipc"' not in preload:
+        raise PatchError(f"{preload_rel}: the ipc bridge was not found")
+    write(root, preload_rel, insert_import(preload, 'import "./kyanet-icons.preload";'))
+
+
 PATCHES = [
     ("copy new files", copy_new_files),
     ("autofill options: full URI and app labels", patch_autofill_options_view),
     ("cipher icon: icon custom field", patch_cipher_icon),
     ("icon component: favicon fallbacks", patch_icon_component),
+    ("desktop: icon fetcher in the main process", patch_desktop_icon_fetcher),
 ]
 
 

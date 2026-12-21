@@ -135,11 +135,13 @@ jobs:
           npx tsc -p libs/common/tsconfig.json --noEmit
           npx tsc -p libs/angular/tsconfig.json --noEmit
           npx tsc -p libs/vault/tsconfig.json --noEmit
+          npx tsc -p apps/desktop/tsconfig.json --noEmit
 
       - name: Test the patched code
         run: |
           npx jest -c libs/common/jest.config.js libs/common/src/vault/icon
           npx jest -c libs/angular/jest.config.js libs/angular/src/vault/components/icon libs/angular/src/vault/components/kyanet
+          npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet
           npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options
 
   build:
@@ -241,6 +243,7 @@ jobs:
           - View mode shows each login URI in full, and labels Android and iOS app URIs as apps.
           - A custom field named \`icon\` sets a login's icon.
           - When the icons server has no icon, the app looks for favicon.ico next to the login page.
+          - The desktop app fetches such icons in its main process, so sites that block embedding their images still show.
           - Updates come from this fork's releases.
 
           The installer is not code-signed, so Windows SmartScreen warns before it runs.

@@ -1,9 +1,24 @@
 import { CipherType } from "@bitwarden/common/vault/enums/cipher-type";
+import { FieldType } from "@bitwarden/common/vault/enums/field-type.enum";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+import { FieldView } from "@bitwarden/common/vault/models/view/field.view";
 import { LoginUriView } from "@bitwarden/common/vault/models/view/login-uri.view";
 import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
 
-import { getFaviconFallbacks, retryWithFaviconFallback } from "./kyanet-favicon-fallback";
+import {
+  getFaviconFallbacks,
+  getIconCandidates,
+  retryWithFaviconFallback,
+} from "./kyanet-favicon-fallback";
+
+function withIconField(cipher: CipherView, value: string): CipherView {
+  const field = new FieldView();
+  field.name = "icon";
+  field.value = value;
+  field.type = FieldType.Text;
+  cipher.fields = [field];
+  return cipher;
+}
 
 function createLogin(uri: string): CipherView {
   const cipher = new CipherView();
@@ -92,5 +107,90 @@ describe("retryWithFaviconFallback (kyanet patch)", () => {
     expect(retryWithFaviconFallback(errorOn(image), createLogin("androidapp://com.example"))).toBe(
       false,
     );
+  });
+});
+
+describe("getIconCandidates (kyanet patch)", () => {
+  it("tries the icon field's image first, then the favicon fallbacks", () => {
+    const cipher = withIconField(
+      createLogin("https://example.com/web/login"),
+      "https://example.com/web/favicon.ico",
+    );
+    expect(getIconCandidates(cipher)).toEqual([
+      "https://example.com/web/favicon.ico",
+      "https://example.com/favicon.ico",
+    ]);
+  });
+
+  it("leaves out an icon field that names a site", () => {
+    const cipher = withIconField(createLogin("https://example.com/login"), "example.org");
+    expect(getIconCandidates(cipher)).toEqual(["https://example.com/favicon.ico"]);
+  });
+});
+
+describe("retryWithFaviconFallback in the desktop app (kyanet patch)", () => {
+  const errorOn = (image: HTMLImageElement) => ({ target: image }) as unknown as Event;
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  let fetchIcon: jest.Mock;
+
+  beforeEach(() => {
+    fetchIcon = jest.fn();
+    (globalThis as any).kyanetIcons = { fetch: fetchIcon };
+  });
+
+  afterEach(() => {
+    delete (globalThis as any).kyanetIcons;
+  });
+
+  it("shows the first candidate that the main process could fetch", async () => {
+    fetchIcon.mockImplementation(async (url: string) =>
+      url === "https://example.com/web/favicon.ico" ? "data:image/x-icon;base64,AQID" : null,
+    );
+    const image = document.createElement("img");
+
+    expect(
+      retryWithFaviconFallback(errorOn(image), createLogin("https://example.com/web/id/login")),
+    ).toBe(true);
+    await flush();
+
+    expect(fetchIcon.mock.calls.map(([url]) => url)).toEqual([
+      "https://example.com/web/id/favicon.ico",
+      "https://example.com/web/favicon.ico",
+    ]);
+    expect(image.src).toBe("data:image/x-icon;base64,AQID");
+  });
+
+  it("fires the error again when nothing could be fetched, then gives up", async () => {
+    fetchIcon.mockResolvedValue(null);
+    const cipher = createLogin("https://example.com/login");
+    const image = document.createElement("img");
+    const onError = jest.fn(() => retryWithFaviconFallback(errorOn(image), cipher));
+    image.addEventListener("error", onError);
+
+    expect(retryWithFaviconFallback(errorOn(image), cipher)).toBe(true);
+    await flush();
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveReturnedWith(false);
+  });
+
+  it("ignores repeated errors while fetching", () => {
+    fetchIcon.mockReturnValue(new Promise(() => {}));
+    const cipher = createLogin("https://example.com/login");
+    const image = document.createElement("img");
+
+    retryWithFaviconFallback(errorOn(image), cipher);
+    expect(retryWithFaviconFallback(errorOn(image), cipher)).toBe(true);
+    expect(fetchIcon).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not use anything but an image data URI", async () => {
+    fetchIcon.mockResolvedValue("javascript:alert(1)");
+    const image = document.createElement("img");
+
+    retryWithFaviconFallback(errorOn(image), createLogin("https://example.com/login"));
+    await flush();
+
+    expect(image.src).not.toContain("javascript");
   });
 });
