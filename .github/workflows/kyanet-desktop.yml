@@ -1,0 +1,275 @@
+name: Patched desktop (Windows)
+
+# Builds the Bitwarden desktop app for Windows from each new official release, with the patches
+# in kyanet/ applied, and publishes it as a GitHub Release of this fork. The patched app updates
+# itself from these releases.
+#
+# - Daily: checks bitwarden/clients for a new desktop-v* release tag and builds it if this fork
+#   has no release for that version yet.
+# - On push to this branch: applies the patches to the latest official release and runs the tests
+#   (no release), to check a change to the patches.
+# - Manually: builds a given tag, or rebuilds the latest one with "force".
+# - On failure: opens an issue in this fork.
+
+on:
+  schedule:
+    - cron: "17 19 * * *" # 04:17 JST
+  push:
+    branches:
+      - kyanet
+    paths:
+      - "kyanet/**"
+      - ".github/workflows/kyanet-desktop.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Official tag to build, e.g. desktop-v2026.11.2 (empty: latest)"
+        required: false
+        default: ""
+      force:
+        description: "Build and release even if a release for this version exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kyanet-desktop
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPOSITORY: bitwarden/clients
+
+jobs:
+  check:
+    name: Find release to build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+      version: ${{ steps.find.outputs.version }}
+      release: ${{ steps.find.outputs.release }}
+    steps:
+      - name: Find the official release tag
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${INPUT_TAG:-}" ]]; then
+            tag="$INPUT_TAG"
+          else
+            tag=$(git ls-remote --tags --refs "https://github.com/$UPSTREAM_REPOSITORY" 'desktop-v*' \
+              | sed 's#.*refs/tags/##' \
+              | grep -E '^desktop-v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V | tail -n 1)
+          fi
+          if [[ ! "$tag" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not an official desktop release tag: '$tag'"
+            exit 1
+          fi
+          version="${tag#desktop-v}"
+
+          release=false
+          if [[ "$EVENT" != "push" ]]; then
+            if [[ "$FORCE" == "true" ]] || ! gh release view "v$version" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              release=true
+            fi
+          fi
+
+          echo "Official tag: $tag, version: $version, build a release: $release"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+
+      # GitHub turns off scheduled workflows in a public repository after 60 days without
+      # activity. Re-enabling the workflow on every run keeps it running.
+      - name: Keep the schedule enabled
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/kyanet-desktop.yml/enable"
+
+  test:
+    name: Apply patches and test
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the official release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
+          ref: ${{ needs.check.outputs.tag }}
+          persist-credentials: false
+
+      - name: Check out the patches
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .kyanet
+          persist-credentials: false
+
+      - name: Apply patches
+        run: python3 .kyanet/kyanet/apply.py .
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Type-check the patched libraries
+        run: |
+          npx tsc -p libs/common/tsconfig.json --noEmit
+          npx tsc -p libs/vault/tsconfig.json --noEmit
+
+      - name: Test the patched code
+        run: |
+          npx jest -c libs/common/jest.config.js libs/common/src/vault/icon
+          npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options
+
+  build:
+    name: Build Windows installer
+    needs: [check, test]
+    if: needs.check.outputs.release == 'true'
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NODE_OPTIONS: --max_old_space_size=4096
+    steps:
+      - name: Check out the official release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
+          ref: ${{ needs.check.outputs.tag }}
+          persist-credentials: false
+
+      - name: Check out the patches
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .kyanet
+          persist-credentials: false
+
+      - name: Apply patches
+        run: python .kyanet/kyanet/apply.py .
+
+      - name: Configure installer and updates
+        run: |
+          $owner, $repo = $env:GITHUB_REPOSITORY.Split("/")
+          python .kyanet/kyanet/configure_builder.py apps/desktop/electron-builder.json $owner $repo
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            apps/desktop/desktop_native -> target
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build native modules
+        working-directory: apps/desktop/desktop_native
+        run: node build.js --target=x86_64-pc-windows-msvc --release
+
+      - name: Build app
+        working-directory: apps/desktop
+        run: npm run build
+
+      - name: Pack installer
+        working-directory: apps/desktop
+        run: |
+          npm run clean:dist
+          npx electron-builder --win nsis --x64 -p never
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.exe.blockmap
+            apps/desktop/dist/latest.yml
+
+  release:
+    name: Publish release
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes=$(cat <<EOF
+          Bitwarden desktop for Windows, built from the official [$TAG](https://github.com/$UPSTREAM_REPOSITORY/releases/tag/$TAG) with the kyanet patches:
+
+          - View mode shows each login URI in full, and labels Android and iOS app URIs as apps.
+          - A custom field named \`icon\` sets a login's icon.
+          - Updates come from this fork's releases.
+
+          The installer is not code-signed, so Windows SmartScreen warns before it runs.
+          EOF
+          )
+          if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "v$VERSION" dist/* --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "v$VERSION" dist/* -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Bitwarden $VERSION (kyanet patched)" --notes "$notes"
+          fi
+
+  report-failure:
+    name: Report failure
+    needs: [check, test, build, release]
+    if: failure()
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Patched build failed for ${TAG:-the latest release}"
+          if gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then
+            echo "An open issue already reports this failure."
+            exit 0
+          fi
+          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The patched desktop workflow failed: $RUN_URL
+
+          If the \"Apply patches\" step failed, the official code that a patch edits has changed: update kyanet/apply.py."
