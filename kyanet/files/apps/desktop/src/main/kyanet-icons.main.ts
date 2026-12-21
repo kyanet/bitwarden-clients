@@ -45,11 +45,39 @@ export async function toImageDataUri(response: Response): Promise<string | null>
   if (declaredLength > MAX_ICON_BYTES) {
     return null;
   }
-  const body = Buffer.from(await response.arrayBuffer());
-  if (body.length === 0 || body.length > MAX_ICON_BYTES) {
+  const body = await readAtMost(response, MAX_ICON_BYTES);
+  if (body == null || body.length === 0) {
     return null;
   }
   return `data:${contentType};base64,${body.toString("base64")}`;
+}
+
+/**
+ * Reads the response body, but stops and returns `null` as soon as it grows past `maxBytes`, so a
+ * huge or endless response can't use up memory. The Content-Length header can't be relied on.
+ */
+async function readAtMost(response: Response, maxBytes: number): Promise<Buffer | null> {
+  if (response.body == null) {
+    const body = Buffer.from(await response.arrayBuffer());
+    return body.length > maxBytes ? null : body;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }
 
 async function fetchIcon(url: string): Promise<string | null> {

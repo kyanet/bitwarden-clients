@@ -12,8 +12,30 @@ function fakeResponse(body: Uint8Array, status: number, contentType: string): Re
     ok: status >= 200 && status < 300,
     status,
     headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
+    body: null,
     arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length),
   } as unknown as Response;
+}
+
+/** A response whose body streams the given chunks and has no Content-Length header. */
+function streamingResponse(chunks: Uint8Array[], contentType: string) {
+  let index = 0;
+  const cancel = jest.fn();
+  const response = {
+    ok: true,
+    status: 200,
+    headers: { get: (name: string) => (name === "content-type" ? contentType : null) },
+    body: {
+      getReader: () => ({
+        read: async () =>
+          index < chunks.length
+            ? { done: false, value: chunks[index++] }
+            : { done: true, value: undefined },
+        cancel,
+      }),
+    },
+  } as unknown as Response;
+  return { response, cancel };
 }
 
 describe("kyanet icon fetcher", () => {
@@ -46,5 +68,20 @@ describe("kyanet icon fetcher", () => {
   it("refuses a too large image", async () => {
     const response = fakeResponse(new Uint8Array(600 * 1024), 200, "image/png");
     expect(await toImageDataUri(response)).toBeNull();
+  });
+
+  it("stops reading a streamed body that grows too large", async () => {
+    const chunk = new Uint8Array(256 * 1024);
+    const { response, cancel } = streamingResponse([chunk, chunk, chunk, chunk], "image/png");
+    expect(await toImageDataUri(response)).toBeNull();
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("reads a small streamed body", async () => {
+    const { response } = streamingResponse(
+      [new Uint8Array([1, 2]), new Uint8Array([3])],
+      "image/png",
+    );
+    expect(await toImageDataUri(response)).toBe("data:image/png;base64,AQID");
   });
 });
