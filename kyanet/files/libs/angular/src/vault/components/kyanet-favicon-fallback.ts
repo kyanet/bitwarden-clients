@@ -2,6 +2,7 @@ import {
   getCustomIconImage,
   guessDomainFromAppUri,
 } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
+import { Utils } from "@bitwarden/common/platform/misc/utils";
 import {
   CipherViewLike,
   CipherViewLikeUtils,
@@ -53,6 +54,18 @@ export function getFaviconFallbacks(cipher: CipherViewLike): string[] {
       .map((folder) => folder + "/")
       .join("");
     candidates.push(`${url.origin}/${path}favicon.ico`);
+  }
+
+  // A login on a subdomain (e.g. `auth.example.com`) often has no favicon of its own, while the
+  // company's main site does: try the registrable domain, and its `www`, last.
+  const domain = Utils.getDomain(uri);
+  if (domain && domain !== url.hostname && !/^[\d.]+$/.test(domain)) {
+    for (const host of [domain, `www.${domain}`]) {
+      const candidate = `${url.protocol}//${host}/favicon.ico`;
+      if (host !== url.hostname && !candidates.includes(candidate)) {
+        candidates.push(candidate);
+      }
+    }
   }
   return candidates;
 }

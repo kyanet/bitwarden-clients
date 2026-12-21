@@ -13,8 +13,12 @@ import log from "electron-log";
 
 export const KYANET_FETCH_ICON_CHANNEL = "kyanet.fetchIcon";
 
-/** The app's own renderer origin; requests from any other frame are refused. */
-const APP_SCHEME = "bw-desktop-file:";
+/**
+ * The app's own renderer schemes; requests from any other frame are refused. Release builds load
+ * the renderer from `file:`, newer ones from the `bw-desktop-file:` scheme. The main window never
+ * navigates to another site (window.main.ts cancels it), so no web page runs in these frames.
+ */
+const APP_SCHEMES = ["bw-desktop-file:", "file:"];
 const MAX_ICON_BYTES = 512 * 1024;
 const TIMEOUT_MS = 10_000;
 const MAX_CACHE_ENTRIES = 500;
@@ -133,7 +137,7 @@ async function fetchIcon(url: string): Promise<string | null> {
 
 ipcMain.handle(KYANET_FETCH_ICON_CHANNEL, async (event, url: unknown) => {
   const frameUrl = event.senderFrame?.url ?? "";
-  if (!frameUrl.startsWith(APP_SCHEME)) {
+  if (!APP_SCHEMES.some((scheme) => frameUrl.startsWith(scheme))) {
     // Only the scheme is logged: the frame's URL can hold vault data in its route.
     log.info(`[kyanet] Icon request refused from a ${frameUrl.split(":")[0] || "unknown"} frame`);
     return null;

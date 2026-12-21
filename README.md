@@ -7,7 +7,7 @@
 | パッチ | 内容 |
 | --- | --- |
 | URI の全文表示 | 閲覧画面の「自動入力のオプション」で、ホスト名だけでなく URI 全体を表示します（`/login` と `/register` の区別がつく）。`androidapp://` と `iosapp://` は「ウェブサイト」ではなく「Android アプリ」「iOS アプリ」と表示します。 |
-| アイコンの自動補完 | 公式のアイコンサーバーでアイコンが取れなかったとき、ログインページと同じフォルダから順に上の階層へ `favicon.ico` を探します（例: `https://login.example.com/app/id/login` なら `/app/id/favicon.ico` → `/app/favicon.ico` → `/favicon.ico`）。デスクトップ版では、この画像と `icon` フィールドの画像を、画面からではなくアプリのメインプロセスが取得します。サイトが `Cross-Origin-Resource-Policy: same-origin` で他サイトへの画像埋め込みを禁止していても表示できます（取得するのは 512KB 以下の画像だけ）。 |
+| アイコンの自動補完 | 公式のアイコンサーバーでアイコンが取れなかったとき、ログインページと同じフォルダから順に上の階層へ `favicon.ico` を探します（例: `https://login.example.com/app/id/login` なら `/app/id/favicon.ico` → `/app/favicon.ico` → `/favicon.ico`）。それでもなければ親ドメインとその `www`（`https://example.com/favicon.ico` → `https://www.example.com/favicon.ico`）を試します。デスクトップ版では、この画像と `icon` フィールドの画像を、画面からではなくアプリのメインプロセスが取得します。サイトが `Cross-Origin-Resource-Policy: same-origin` で他サイトへの画像埋め込みを禁止していても表示できます（取得するのは 512KB 以下の画像だけ）。 |
 | Android / iOS アプリのアイコン | URI が `androidapp://` や `iosapp://` だけのアイテムは、アプリ ID からサイトのドメインを推測してそのアイコンを表示します（`jp.co.example.app` → `example.co.jp`、`com.example.mail` → `example.com`）。推測が外れるときは `icon` フィールドで指定してください。 |
 | アイコンの個別指定 | ログインアイテムに `icon` という名前のカスタムフィールド（テキスト型）があれば、自動補完を含むほかのどの方法より優先して、それを使います。自動では正しいアイコンが出ないアイテムの最後の手段です。 |
 | 一覧の列 | 保管庫の一覧に「ウェブサイト」（1つ目の URI の全文）、「更新日」、「作成日」の列を追加します。どれも並べ替えができ（ウェブサイトは親ドメイン→ホスト名→URI の順）、「カスタマイズ」から非表示にできます。 |

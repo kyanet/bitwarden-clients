@@ -36,6 +36,30 @@ describe("getFaviconFallbacks (kyanet patch)", () => {
       "https://biz.example.co.jp/web/id/favicon.ico",
       "https://biz.example.co.jp/web/favicon.ico",
       "https://biz.example.co.jp/favicon.ico",
+      "https://example.co.jp/favicon.ico",
+      "https://www.example.co.jp/favicon.ico",
+    ]);
+  });
+
+  it("then tries the registrable domain and its www for a subdomain", () => {
+    expect(getFaviconFallbacks(createLogin("https://auth.example.com/"))).toEqual([
+      "https://auth.example.com/favicon.ico",
+      "https://example.com/favicon.ico",
+      "https://www.example.com/favicon.ico",
+    ]);
+  });
+
+  it("does not repeat the login's own host", () => {
+    expect(getFaviconFallbacks(createLogin("https://www.example.com/login"))).toEqual([
+      "https://www.example.com/favicon.ico",
+      "https://example.com/favicon.ico",
+    ]);
+  });
+
+  it("does not guess a domain for an IP address", () => {
+    expect(getFaviconFallbacks(createLogin("https://192.168.1.10/admin/login"))).toEqual([
+      "https://192.168.1.10/admin/favicon.ico",
+      "https://192.168.1.10/favicon.ico",
     ]);
   });
 
