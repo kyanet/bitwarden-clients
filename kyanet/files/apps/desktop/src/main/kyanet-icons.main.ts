@@ -133,8 +133,16 @@ async function fetchIcon(url: string): Promise<string | null> {
 
 ipcMain.handle(KYANET_FETCH_ICON_CHANNEL, async (event, url: unknown) => {
   const frameUrl = event.senderFrame?.url ?? "";
-  if (!frameUrl.startsWith(APP_SCHEME) || !isFetchableIconUrl(url)) {
+  if (!frameUrl.startsWith(APP_SCHEME)) {
+    // Only the scheme is logged: the frame's URL can hold vault data in its route.
+    log.info(`[kyanet] Icon request refused from a ${frameUrl.split(":")[0] || "unknown"} frame`);
+    return null;
+  }
+  if (!isFetchableIconUrl(url)) {
+    log.info("[kyanet] Icon request refused: not an http(s) URL");
     return null;
   }
   return fetchIcon(url);
 });
+
+log.info("[kyanet] Icon fetcher ready");

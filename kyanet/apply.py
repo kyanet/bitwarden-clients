@@ -157,7 +157,9 @@ def patch_desktop_icon_fetcher(root: Path) -> None:
     """Desktop: fetch icons in the main process, past sites' cross-origin image policies."""
     main_rel = "apps/desktop/src/main.ts"
     main = read(root, main_rel)
-    write(root, main_rel, insert_import(main, 'import "./main/kyanet-icons.main";'))
+    main = insert_import(main, 'import "./main/kyanet-icons.main";')
+    main = insert_import(main, 'import "./main/kyanet-fork.main";')
+    write(root, main_rel, main)
 
     preload_rel = "apps/desktop/src/preload.ts"
     preload = read(root, preload_rel)
@@ -269,6 +271,18 @@ def patch_vault_items_table(root: Path) -> None:
     write(root, html_rel, html)
 
 
+def patch_desktop_fork_marks(root: Path) -> None:
+    """Desktop: name the fork in "About Bitwarden" (the title bar is done by kyanet-fork.main)."""
+    rel = "apps/desktop/src/main/menu/menu.about.ts"
+    ts = read(root, rel)
+    about = re.search(r"const aboutInformation =[^;]*", ts)
+    if about is None:
+        raise PatchError(f"{rel}: the About information was not found")
+    ts = ts[: about.end()] + " +\n          KYANET_FORK_NOTE" + ts[about.end() :]
+    ts = insert_import(ts, 'import { KYANET_FORK_NOTE } from "../kyanet-fork.main";')
+    write(root, rel, ts)
+
+
 PATCHES = [
     ("copy new files", copy_new_files),
     ("autofill options: full URI and app labels", patch_autofill_options_view),
@@ -276,6 +290,7 @@ PATCHES = [
     ("icon component: favicon fallbacks", patch_icon_component),
     ("desktop: icon fetcher in the main process", patch_desktop_icon_fetcher),
     ("vault items table: Website, Updated and Created columns", patch_vault_items_table),
+    ("desktop: fork name in the title bar and About", patch_desktop_fork_marks),
 ]
 
 

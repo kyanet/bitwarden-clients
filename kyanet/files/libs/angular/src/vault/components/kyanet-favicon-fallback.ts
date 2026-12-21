@@ -67,6 +67,21 @@ function getIconsBridge(): KyanetIconsBridge | undefined {
 }
 
 /**
+ * Writes a line to the desktop app's log file, through its `ipc.platform.log` bridge; does nothing
+ * elsewhere. Never pass URLs or other vault data.
+ */
+function logToDesktop(message: string): void {
+  const log = (
+    globalThis as { ipc?: { platform?: { log?: (level: number, message: string) => unknown } } }
+  ).ipc?.platform?.log;
+  try {
+    void log?.(1, `[kyanet] ${message}`); // 1: LogLevel.Info
+  } catch {
+    // Logging must never break the icon.
+  }
+}
+
+/**
  * [kyanet patch] Returns the image URLs to try when a login's icon fails to load: the image set in
  * its "icon" custom field (when that is a direct image URL), then its favicon fallbacks.
  */
@@ -117,11 +132,15 @@ export function retryWithFaviconFallback(
       return true;
     }
     image.dataset.kyanetFallbackNext = "pending";
+    logToDesktop(`Icon failed; trying ${candidates.length} fallbacks in the main process`);
     void loadThroughBridge(bridge, image, key, candidates);
     return true;
   }
 
   const next = Number(image.dataset.kyanetFallbackNext ?? "0");
+  if (next === 0) {
+    logToDesktop(`Icon failed; trying ${candidates.length} fallbacks directly (no bridge)`);
+  }
   if (next >= candidates.length) {
     image.dataset.kyanetFallbackDone = "";
     return false;
@@ -154,6 +173,7 @@ async function loadThroughBridge(
     }
   }
 
+  logToDesktop(`None of ${candidates.length} fallbacks gave an icon`);
   // Nothing loaded: fire the error again, so that the component shows the default icon.
   image.dataset.kyanetFallbackDone = "";
   image.dispatchEvent(new Event("error"));
