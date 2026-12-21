@@ -70,12 +70,21 @@ describe("getFaviconFallbacks (kyanet patch)", () => {
     ]);
   });
 
-  it.each(["androidapp://com.example.app", "example.com", "https://example.onion/login", ""])(
+  it.each(["example.com", "https://example.onion/login", "androidapp://example", ""])(
     "has no fallbacks for %p",
     (uri) => {
       expect(getFaviconFallbacks(createLogin(uri))).toEqual([]);
     },
   );
+});
+
+describe("getFaviconFallbacks for apps (kyanet patch)", () => {
+  it("looks at the root of the website guessed from an Android app's ID", () => {
+    expect(getFaviconFallbacks(createLogin("androidapp://jp.co.example.web21sp"))).toEqual([
+      "https://example.co.jp/favicon.ico",
+      "https://www.example.co.jp/favicon.ico",
+    ]);
+  });
 });
 
 describe("retryWithFaviconFallback (kyanet patch)", () => {
@@ -104,7 +113,7 @@ describe("retryWithFaviconFallback (kyanet patch)", () => {
 
   it("does nothing for a login without a website", () => {
     const image = document.createElement("img");
-    expect(retryWithFaviconFallback(errorOn(image), createLogin("androidapp://com.example"))).toBe(
+    expect(retryWithFaviconFallback(errorOn(image), createLogin("androidapp://example"))).toBe(
       false,
     );
   });

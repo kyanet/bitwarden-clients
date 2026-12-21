@@ -44,3 +44,74 @@ export function getCustomIconImage(
   const hostname = Utils.getHostname(isUrl ? value : `https://${value}`);
   return hostname ? `${iconsServerUrl}/${hostname}/icon.png` : null;
 }
+
+/** [kyanet patch] Second-level labels under a country code, as in `co.jp` or `com.au`. */
+const SECOND_LEVEL_LABELS = new Set([
+  "ac",
+  "ad",
+  "co",
+  "ed",
+  "go",
+  "gr",
+  "lg",
+  "ne",
+  "or",
+  "com",
+  "edu",
+  "gov",
+  "mil",
+  "net",
+  "org",
+]);
+
+const APP_URI_PREFIXES = ["androidapp://", "iosapp://"];
+
+/**
+ * [kyanet patch] Guesses the website domain of an Android package name or iOS bundle ID, which
+ * usually starts with its publisher's domain reversed: `jp.co.example.app` → `example.co.jp`,
+ * `com.example.android.mail` → `example.com`. Returns `null` when it doesn't look like one.
+ */
+export function guessDomainFromAppId(appId: string): string | null {
+  const labels = appId.trim().toLowerCase().split(".");
+  if (
+    labels.length < 2 ||
+    !labels.every((label) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label))
+  ) {
+    return null;
+  }
+  const isUnderCountryCode =
+    labels.length >= 3 && labels[0].length === 2 && SECOND_LEVEL_LABELS.has(labels[1]);
+  return labels
+    .slice(0, isUnderCountryCode ? 3 : 2)
+    .reverse()
+    .join(".");
+}
+
+/**
+ * [kyanet patch] Returns the guessed website domain of an `androidapp://` or `iosapp://` URI, or
+ * `null` for any other URI.
+ */
+export function guessDomainFromAppUri(uri: string | null | undefined): string | null {
+  const lowerUri = uri?.trim().toLowerCase() ?? "";
+  const prefix = APP_URI_PREFIXES.find((p) => lowerUri.startsWith(p));
+  return prefix == null
+    ? null
+    : guessDomainFromAppId(lowerUri.slice(prefix.length).split(/[/?#]/)[0]);
+}
+
+/**
+ * [kyanet patch] Returns the image for a login's icon set by the kyanet patches, or `null` to use
+ * the upstream logic: the "icon" custom field first, then, for a login whose URI is an Android or
+ * iOS app, the favicon of the website guessed from the app's ID.
+ */
+export function getKyanetIconImage(
+  cipher: CipherViewLike,
+  iconsServerUrl: string | null,
+): string | null {
+  const customIcon = getCustomIconImage(cipher, iconsServerUrl);
+  if (customIcon != null || iconsServerUrl == null) {
+    return customIcon;
+  }
+  const domain = guessDomainFromAppUri(CipherViewLikeUtils.uri(cipher));
+  return domain == null ? null : `${iconsServerUrl}/${domain}/icon.png`;
+}

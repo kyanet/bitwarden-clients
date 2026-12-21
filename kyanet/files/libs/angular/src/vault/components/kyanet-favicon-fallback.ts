@@ -1,4 +1,7 @@
-import { getCustomIconImage } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
+import {
+  getCustomIconImage,
+  guessDomainFromAppUri,
+} from "@bitwarden/common/vault/icon/kyanet-custom-icon";
 import {
   CipherViewLike,
   CipherViewLikeUtils,
@@ -19,6 +22,11 @@ const MAX_FOLDER_LEVELS = 4;
  */
 export function getFaviconFallbacks(cipher: CipherViewLike): string[] {
   const uri = CipherViewLikeUtils.uri(cipher);
+  const appDomain = guessDomainFromAppUri(uri);
+  if (appDomain != null) {
+    // An app has no login page: try the root of the website guessed from its ID.
+    return [`https://${appDomain}/favicon.ico`, `https://www.${appDomain}/favicon.ico`];
+  }
   if (!uri || !/^https?:\/\//i.test(uri)) {
     return [];
   }

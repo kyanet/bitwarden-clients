@@ -6,8 +6,8 @@ name: Patched desktop (Windows)
 #
 # - Daily: checks bitwarden/clients for a new desktop-v* release tag and builds it if this fork
 #   has no release for that version yet.
-# - On push to this branch: applies the patches to the latest official release and runs the tests
-#   (no release), to check a change to the patches.
+# - On push of a change to the patches: rebuilds the latest official release with a new build
+#   number, so installed apps update to it.
 # - Manually: builds a given tag, or rebuilds the latest one with "force".
 # - On failure: opens an issue in this fork.
 
@@ -27,7 +27,7 @@ on:
         required: false
         default: ""
       force:
-        description: "Build and release even if a release for this version exists"
+        description: "Build and release with a new build number even if this official release was built"
         type: boolean
         default: false
 
@@ -51,6 +51,8 @@ jobs:
     outputs:
       tag: ${{ steps.find.outputs.tag }}
       version: ${{ steps.find.outputs.version }}
+      build: ${{ steps.find.outputs.build }}
+      app_version: ${{ steps.find.outputs.app_version }}
       release: ${{ steps.find.outputs.release }}
     steps:
       - name: Find the official release tag
@@ -75,18 +77,38 @@ jobs:
             exit 1
           fi
           version="${tag#desktop-v}"
+          IFS=. read -r major minor patch <<< "$version"
+
+          # The patched app's version keeps the official major and minor and puts the official
+          # patch and this fork's build number in its patch: official X.Y.Z, build N -> X.Y.(Z*100+N).
+          # A rebuild of the same official release then gets a higher version, so installed apps
+          # update to it, and the next official release is still higher than any rebuild.
+          base=$((patch * 100))
+          last_build=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' \
+            | sed -nE "s/^v${major}\.${minor}\.([0-9]+)$/\1/p" \
+            | awk -v base="$base" '$1 > base && $1 < base + 100 { print $1 - base }' \
+            | sort -n | tail -n 1)
+          last_build=${last_build:-0}
 
           release=false
-          if [[ "$EVENT" != "push" ]]; then
-            if [[ "$FORCE" == "true" ]] || ! gh release view "v$version" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-              release=true
-            fi
-          fi
+          case "$EVENT" in
+            push) release=true ;; # The patches changed: rebuild.
+            *) if [[ "$FORCE" == "true" || "$last_build" == "0" ]]; then release=true; fi ;;
+          esac
 
-          echo "Official tag: $tag, version: $version, build a release: $release"
+          build=$((last_build + 1))
+          if (( build > 99 )); then
+            echo "::error::No build numbers left for $version"
+            exit 1
+          fi
+          app_version="${major}.${minor}.$((base + build))"
+
+          echo "Official tag: $tag, last build: $last_build, build a release: $release ($app_version)"
           {
             echo "tag=$tag"
             echo "version=$version"
+            echo "build=$build"
+            echo "app_version=$app_version"
             echo "release=$release"
           } >> "$GITHUB_OUTPUT"
 
@@ -177,6 +199,7 @@ jobs:
         run: |
           $owner, $repo = $env:GITHUB_REPOSITORY.Split("/")
           python .kyanet/kyanet/configure_builder.py apps/desktop/electron-builder.json $owner $repo
+          python .kyanet/kyanet/set_version.py apps/desktop "${{ needs.check.outputs.app_version }}"
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -235,10 +258,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
           VERSION: ${{ needs.check.outputs.version }}
+          BUILD: ${{ needs.check.outputs.build }}
+          APP_VERSION: ${{ needs.check.outputs.app_version }}
         run: |
           set -euo pipefail
           notes=$(cat <<EOF
-          Bitwarden desktop for Windows, built from the official [$TAG](https://github.com/$UPSTREAM_REPOSITORY/releases/tag/$TAG) with the kyanet patches:
+          Bitwarden desktop for Windows, built from the official [$TAG](https://github.com/$UPSTREAM_REPOSITORY/releases/tag/$TAG) with the kyanet patches (build $BUILD, from ${GITHUB_SHA:0:7}). The app's version is $APP_VERSION: the official patch number times 100, plus the build number.
 
           - View mode shows each login URI in full, and labels Android and iOS app URIs as apps.
           - A custom field named \`icon\` sets a login's icon.
@@ -249,12 +274,8 @@ jobs:
           The installer is not code-signed, so Windows SmartScreen warns before it runs.
           EOF
           )
-          if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "v$VERSION" dist/* --clobber -R "$GITHUB_REPOSITORY"
-          else
-            gh release create "v$VERSION" dist/* -R "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" --title "Bitwarden $VERSION (kyanet patched)" --notes "$notes"
-          fi
+          gh release create "v$APP_VERSION" dist/* -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Bitwarden $VERSION (kyanet patched, build $BUILD)" --notes "$notes"
 
   report-failure:
     name: Report failure

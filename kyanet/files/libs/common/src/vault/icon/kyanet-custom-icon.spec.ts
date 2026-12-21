@@ -6,7 +6,11 @@ import { LoginUriView } from "../models/view/login-uri.view";
 import { LoginView } from "../models/view/login.view";
 
 import { buildCipherIcon } from "./build-cipher-icon";
-import { getCustomIconImage } from "./kyanet-custom-icon";
+import {
+  getCustomIconImage,
+  guessDomainFromAppId,
+  guessDomainFromAppUri,
+} from "./kyanet-custom-icon";
 
 const iconsServerUrl = "https://icons.example";
 
@@ -106,5 +110,58 @@ describe("buildCipherIcon with the kyanet patch", () => {
   it("shows no icon image when website icons are turned off", () => {
     const cipher = createLogin("https://example.com", "https://example.com/favicon.ico");
     expect(buildCipherIcon(iconsServerUrl, cipher, false).image).toBeNull();
+  });
+});
+
+describe("guessing a website from an app ID (kyanet patch)", () => {
+  it.each([
+    ["jp.co.example.web21sp", "example.co.jp"],
+    ["com.example.android.mail", "example.com"],
+    ["uk.co.example.app", "example.co.uk"],
+    ["jp.example.app", "example.jp"],
+    ["io.example", "example.io"],
+    ["com.example_app.mobile", null],
+    ["example", null],
+    ["", null],
+  ])("guessDomainFromAppId(%p) is %p", (appId, expected) => {
+    expect(guessDomainFromAppId(appId)).toBe(expected);
+  });
+
+  it.each([
+    ["androidapp://jp.co.example.web21sp", "example.co.jp"],
+    ["iosapp://com.example.ios", "example.com"],
+    ["AndroidApp://com.example.app", "example.com"],
+    ["https://test.androidapp://.example", null],
+    ["https://example.com", null],
+  ])("guessDomainFromAppUri(%p) is %p", (uri, expected) => {
+    expect(guessDomainFromAppUri(uri)).toBe(expected);
+  });
+});
+
+describe("buildCipherIcon for app URIs with the kyanet patch", () => {
+  it("shows the favicon of the website guessed from an Android app", () => {
+    expect(
+      buildCipherIcon(iconsServerUrl, createLogin("androidapp://jp.co.example.web21sp"), true)
+        .image,
+    ).toBe("https://icons.example/example.co.jp/icon.png");
+  });
+
+  it("shows the favicon of the website guessed from an iOS app", () => {
+    expect(
+      buildCipherIcon(iconsServerUrl, createLogin("iosapp://com.example.ios"), true).image,
+    ).toBe("https://icons.example/example.com/icon.png");
+  });
+
+  it("prefers the icon field to the guessed website", () => {
+    const cipher = createLogin("androidapp://jp.co.example.web21sp", "example.org");
+    expect(buildCipherIcon(iconsServerUrl, cipher, true).image).toBe(
+      "https://icons.example/example.org/icon.png",
+    );
+  });
+
+  it("shows no image for an app when website icons are turned off", () => {
+    expect(
+      buildCipherIcon(iconsServerUrl, createLogin("androidapp://com.example.app"), false).image,
+    ).toBeNull();
   });
 });

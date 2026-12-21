@@ -111,8 +111,8 @@ def patch_cipher_icon(root: Path) -> None:
 
     insertion = (
         "\n"
-        '      // [kyanet patch] A custom field named "icon" overrides the fetched favicon.\n'
-        "      image = showFavicon ? getCustomIconImage(cipher, iconsServerUrl) : null;\n"
+        '      // [kyanet patch] The "icon" custom field, or the website guessed from an app\'s ID.\n'
+        "      image = showFavicon ? getKyanetIconImage(cipher, iconsServerUrl) : null;\n"
         "      if (image != null) {\n"
         '        fallbackImage = "images/bwi-globe.png";\n'
         "        break;\n"
@@ -120,7 +120,7 @@ def patch_cipher_icon(root: Path) -> None:
     )
     ts = ts[: anchor.end()] + insertion + ts[anchor.end() :]
 
-    ts = insert_import(ts, 'import { getCustomIconImage } from "./kyanet-custom-icon";')
+    ts = insert_import(ts, 'import { getKyanetIconImage } from "./kyanet-custom-icon";')
     write(root, rel, ts)
 
 
@@ -169,7 +169,7 @@ def patch_desktop_icon_fetcher(root: Path) -> None:
 PATCHES = [
     ("copy new files", copy_new_files),
     ("autofill options: full URI and app labels", patch_autofill_options_view),
-    ("cipher icon: icon custom field", patch_cipher_icon),
+    ("cipher icon: icon custom field and app websites", patch_cipher_icon),
     ("icon component: favicon fallbacks", patch_icon_component),
     ("desktop: icon fetcher in the main process", patch_desktop_icon_fetcher),
 ]
