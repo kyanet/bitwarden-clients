@@ -165,7 +165,7 @@ jobs:
         run: |
           npx jest -c libs/common/jest.config.js libs/common/src/vault/icon
           npx jest -c libs/angular/jest.config.js libs/angular/src/vault/components/icon libs/angular/src/vault/components/kyanet
-          npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet apps/desktop/src/main/menu
+          npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet apps/desktop/src/main/menu apps/desktop/src/vault/app/vault-v3
           npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options libs/vault/src/components/vault-items-table
 
   test-upstream-main:
@@ -216,7 +216,7 @@ jobs:
         run: |
           npx jest -c libs/common/jest.config.js libs/common/src/vault/icon
           npx jest -c libs/angular/jest.config.js libs/angular/src/vault/components/icon libs/angular/src/vault/components/kyanet
-          npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet apps/desktop/src/main/menu
+          npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet apps/desktop/src/main/menu apps/desktop/src/vault/app/vault-v3
           npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options libs/vault/src/components/vault-items-table
 
       - name: Report the result

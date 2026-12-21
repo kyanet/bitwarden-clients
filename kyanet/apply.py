@@ -337,6 +337,20 @@ def patch_desktop_fork_marks(root: Path) -> None:
     write(root, rel, ts)
 
 
+def patch_desktop_keep_scroll(root: Path) -> None:
+    """Desktop: keep the list's rows (and scroll position) while the vault refreshes."""
+    rel = "apps/desktop/src/vault/app/vault-v3/vault.component.html"
+    html = read(root, rel)
+    binding = '[loading]="refreshing || performingInitialLoad"'
+    if html.count(binding) != 1:
+        raise PatchError(f"{rel}: the list's loading binding was not found")
+    # After an item is deleted or saved, the vault refreshes. Upstream then swaps the rows for
+    # loading placeholders, which collapses the list and jumps back to the top. Showing the
+    # placeholders only on the first load keeps the current rows until the new ones arrive.
+    html = html.replace(binding, '[loading]="performingInitialLoad"')
+    write(root, rel, html)
+
+
 PATCHES = [
     ("copy new files", copy_new_files),
     ("autofill options: full URI and app labels", patch_autofill_options_view),
@@ -345,6 +359,7 @@ PATCHES = [
     ("desktop: icon fetcher in the main process", patch_desktop_icon_fetcher),
     ("vault items table: Website, Updated, Created and Deleted columns", patch_vault_items_table),
     ("desktop: fork name in the title bar and About", patch_desktop_fork_marks),
+    ("desktop: keep the scroll position when the vault refreshes", patch_desktop_keep_scroll),
 ]
 
 
