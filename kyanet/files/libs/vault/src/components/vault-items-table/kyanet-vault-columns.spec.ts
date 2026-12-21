@@ -5,6 +5,9 @@ import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
 
 import {
   formatKyanetDate,
+  kyanetAnyDeleted,
+  kyanetDeletionDate,
+  sortByKyanetDeletionDate,
   kyanetCreationDate,
   kyanetRevisionDate,
   kyanetWebsite,
@@ -110,5 +113,31 @@ describe("kyanet vault columns", () => {
     expect(
       [...items].sort(sortByKyanetCreationDate).map((c) => c.creationDate?.getMonth()),
     ).toEqual([2, 4, undefined]);
+  });
+
+  it("reads when an item was moved to the trash", () => {
+    const deleted = login(null);
+    deleted.deletedDate = new Date("2026-12-20T09:00:00Z");
+    expect(kyanetDeletionDate(deleted)?.toISOString()).toBe("2026-12-20T09:00:00.000Z");
+    expect(kyanetDeletionDate(login(null))).toBeUndefined();
+    expect(kyanetDeletionDate({ deletedDate: "2026-12-19T00:00:00Z" } as any)?.getUTCDate()).toBe(
+      19,
+    );
+  });
+
+  it("shows the Deleted column only for rows in the trash", () => {
+    const deleted = login(null);
+    deleted.deletedDate = new Date("2026-12-20T09:00:00Z");
+    expect(kyanetAnyDeleted([login(null), deleted])).toBe(true);
+    expect(kyanetAnyDeleted([login(null)])).toBe(false);
+    expect(kyanetAnyDeleted([])).toBe(false);
+  });
+
+  it("sorts by when items were moved to the trash", () => {
+    const first = login(null);
+    first.deletedDate = new Date("2026-12-01T00:00:00Z");
+    const second = login(null);
+    second.deletedDate = new Date("2026-12-20T00:00:00Z");
+    expect([second, first].sort(sortByKyanetDeletionDate)).toEqual([first, second]);
   });
 });

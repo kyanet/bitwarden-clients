@@ -231,11 +231,29 @@ KYANET_TABLE_COLUMNS_HTML = """  <!-- [kyanet patch] Website -->
     </bit-cell>
   </bit-column>
 
+  <!-- [kyanet patch] Deleted: shown only in the trash -->
+  <bit-column
+    removable
+    [label]="kyanet.labels.deleted"
+    sortable
+    [sortFn]="kyanet.sortByDeleted"
+    width="minmax(130px, 160px)"
+  >
+    <bit-header-cell>{{ kyanet.labels.deleted }}</bit-header-cell>
+    <bit-cell
+      *bitCellDef="table.columns.kyanetDeleted; let row"
+      [class.tw-cursor-pointer]="itemAction() != null"
+      (click)="onCellActivate(row, $event)"
+    >
+      <span class="tw-whitespace-nowrap tw-text-muted">{{ kyanet.deleted(row) }}</span>
+    </bit-cell>
+  </bit-column>
+
 """
 
 
 def patch_vault_items_table(root: Path) -> None:
-    """Vault items table: Website, Updated and Created columns."""
+    """Vault items table: Website, Updated, Created and (in the trash) Deleted columns."""
     folder = "libs/vault/src/components/vault-items-table"
     ts_rel = f"{folder}/vault-items-table.component.ts"
     html_rel = f"{folder}/vault-items-table.component.html"
@@ -247,7 +265,7 @@ def patch_vault_items_table(root: Path) -> None:
     before_actions = columns.end() - len('\n  "actions",')
     ts = (
         ts[:before_actions]
-        + '\n  "kyanetWebsite",\n  "kyanetUpdated",\n  "kyanetCreated",'
+        + '\n  "kyanetWebsite",\n  "kyanetUpdated",\n  "kyanetCreated",\n  "kyanetDeleted",'
         + ts[before_actions:]
     )
 
@@ -258,12 +276,38 @@ def patch_vault_items_table(root: Path) -> None:
         raise PatchError(f"{ts_rel}: the component no longer injects I18nService")
     ts = (
         ts[: component.end()]
-        + "  /** [kyanet patch] The Website, Updated and Created columns. */\n"
+        + "  /** [kyanet patch] The Website, Updated, Created and Deleted columns. */\n"
         + "  protected readonly kyanet = kyanetVaultColumns(inject(I18nService));\n\n"
         + ts[component.end() :]
     )
+    visible_return = "\n    return this.displayedColumns().filter((column) => !hidden.has(column));"
+    if ts.count(visible_return) != 1:
+        raise PatchError(f"{ts_rel}: the end of visibleColumns was not found")
+    ts = ts.replace(
+        visible_return,
+        "\n    // [kyanet patch] The Deleted column shows only in the trash."
+        "\n    if (!this.kyanet.anyDeleted(this.ciphers())) {"
+        '\n      hidden.add("kyanetDeleted");'
+        "\n    }" + visible_return,
+    )
     ts = insert_import(ts, 'import { kyanetVaultColumns } from "./kyanet-vault-columns";')
     write(root, ts_rel, ts)
+
+    # Upstream tests expect every configured column to show for rows outside the trash.
+    spec_path = root / f"{folder}/vault-items-table.component.spec.ts"
+    if spec_path.exists():
+        spec = spec_path.read_text(encoding="utf-8")
+        spec = spec.replace(
+            'expect(component["visibleColumns"]()).toEqual(component["displayedColumns"]());',
+            'expect(component["visibleColumns"]()).toEqual(\n'
+            '          component["displayedColumns"]().filter((c) => c !== "kyanetDeleted"),\n'
+            "        );",
+        )
+        spec = spec.replace(
+            '.filter((c) => c !== "vault" && c !== "sharedFolders")',
+            '.filter((c) => c !== "vault" && c !== "sharedFolders" && c !== "kyanetDeleted")',
+        )
+        spec_path.write_text(spec, encoding="utf-8", newline="\n")
 
     html = read(root, html_rel)
     for anchor in ("  <!-- Host-provided column -->\n", "  <!-- Options -->\n"):
@@ -299,7 +343,7 @@ PATCHES = [
     ("cipher icon: icon custom field and app websites", patch_cipher_icon),
     ("icon component: favicon fallbacks", patch_icon_component),
     ("desktop: icon fetcher in the main process", patch_desktop_icon_fetcher),
-    ("vault items table: Website, Updated and Created columns", patch_vault_items_table),
+    ("vault items table: Website, Updated, Created and Deleted columns", patch_vault_items_table),
     ("desktop: fork name in the title bar and About", patch_desktop_fork_marks),
 ]
 

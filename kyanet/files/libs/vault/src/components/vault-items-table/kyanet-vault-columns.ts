@@ -10,7 +10,12 @@ import {
  * when the item was last updated, and when it was created. Each is sortable and can be hidden
  * from "Customize your view".
  */
-export const KYANET_VAULT_COLUMNS = ["kyanetWebsite", "kyanetUpdated", "kyanetCreated"] as const;
+export const KYANET_VAULT_COLUMNS = [
+  "kyanetWebsite",
+  "kyanetUpdated",
+  "kyanetCreated",
+  "kyanetDeleted",
+] as const;
 
 type DateValue = Date | string | null | undefined;
 
@@ -27,6 +32,16 @@ export function kyanetRevisionDate(cipher: CipherViewLike): Date | undefined {
 /** When the item was created, or `undefined` when unknown. */
 export function kyanetCreationDate(cipher: CipherViewLike): Date | undefined {
   return toDate((cipher as { creationDate?: DateValue }).creationDate);
+}
+
+/** When the item was moved to the trash, or `undefined` when it isn't in the trash. */
+export function kyanetDeletionDate(cipher: CipherViewLike): Date | undefined {
+  return toDate((cipher as { deletedDate?: DateValue }).deletedDate);
+}
+
+/** Whether any of the rows is in the trash: the Deleted column shows only then. */
+export function kyanetAnyDeleted(ciphers: readonly CipherViewLike[] | null | undefined): boolean {
+  return (ciphers ?? []).some((cipher) => kyanetDeletionDate(cipher) != null);
 }
 
 function toDate(value: DateValue): Date | undefined {
@@ -139,6 +154,13 @@ export const sortByKyanetCreationDate = (a: CipherViewLike, b: CipherViewLike): 
     (x, y) => x.getTime() - y.getTime(),
   );
 
+export const sortByKyanetDeletionDate = (a: CipherViewLike, b: CipherViewLike): number =>
+  compareMissingLast(
+    kyanetDeletionDate(a),
+    kyanetDeletionDate(b),
+    (x, y) => x.getTime() - y.getTime(),
+  );
+
 /** The helpers the table template uses, with headers translated for the user's language. */
 export function kyanetVaultColumns(i18nService: I18nService) {
   const isJapanese = i18nService.translationLocale?.startsWith("ja") ?? false;
@@ -149,6 +171,7 @@ export function kyanetVaultColumns(i18nService: I18nService) {
       website: label("website", "Website", "ウェブサイト"),
       updated: label("dateUpdated", "Updated", "更新日"),
       created: label("dateCreated", "Created", "作成日"),
+      deleted: label("dateDeleted", "Deleted", "削除日"),
     },
     website: kyanetWebsite,
     updated: (cipher: CipherViewLike) =>
@@ -157,6 +180,10 @@ export function kyanetVaultColumns(i18nService: I18nService) {
       formatKyanetDate(kyanetCreationDate(cipher), i18nService.translationLocale),
     sortByWebsite: sortByKyanetWebsite,
     sortByUpdated: sortByKyanetRevisionDate,
+    deleted: (cipher: CipherViewLike) =>
+      formatKyanetDate(kyanetDeletionDate(cipher), i18nService.translationLocale),
+    anyDeleted: kyanetAnyDeleted,
     sortByCreated: sortByKyanetCreationDate,
+    sortByDeleted: sortByKyanetDeletionDate,
   };
 }
