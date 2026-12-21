@@ -1,4 +1,5 @@
-jest.mock("electron", () => ({ ipcMain: { handle: jest.fn() }, net: { fetch: jest.fn() } }));
+jest.mock("electron", () => ({ ipcMain: { handle: jest.fn() } }));
+jest.mock("electron-log", () => ({ __esModule: true, default: { info: jest.fn() } }));
 
 import { isFetchableIconUrl, toImageDataUri } from "./kyanet-icons.main";
 

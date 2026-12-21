@@ -1,12 +1,14 @@
-import { ipcMain, net } from "electron";
+import { ipcMain } from "electron";
+import log from "electron-log";
 
 /**
  * [kyanet patch] Fetches website icons for the renderer in the main process.
  *
  * Some sites serve their favicon with `Cross-Origin-Resource-Policy: same-origin`, which stops the
  * renderer from showing it in an `<img>`, although the image loads fine when opened directly. The
- * main process isn't subject to that policy, so it fetches the image and hands it to the renderer
- * as a `data:` URI. Only images are returned, and only from http(s) URLs.
+ * main process fetches the image with Node's fetch, which has no such browser policies (nor CORS),
+ * and hands it to the renderer as a `data:` URI. Only images are returned, and only from http(s)
+ * URLs. No cookies or other credentials are sent.
  */
 
 export const KYANET_FETCH_ICON_CHANNEL = "kyanet.fetchIcon";
@@ -32,24 +34,48 @@ export function isFetchableIconUrl(url: unknown): url is string {
   }
 }
 
+/** Why a response gave no icon, for the log; `null` when it is a usable image. */
+function refusalReason(response: Response, contentType: string): string | null {
+  if (!response.ok) {
+    return `status ${response.status}`;
+  }
+  if (!contentType.startsWith("image/")) {
+    return `not an image (${contentType || "no content type"})`;
+  }
+  return null;
+}
+
 /** Returns the image as a `data:` URI, or `null` when the response isn't a small image. */
 export async function toImageDataUri(response: Response): Promise<string | null> {
   const contentType = (response.headers.get("content-type") ?? "")
     .split(";")[0]
     .trim()
     .toLowerCase();
-  if (!response.ok || !contentType.startsWith("image/")) {
+  const reason = refusalReason(response, contentType);
+  if (reason != null) {
+    logRefusal(reason);
     return null;
   }
   const declaredLength = Number(response.headers.get("content-length") ?? "0");
   if (declaredLength > MAX_ICON_BYTES) {
+    logRefusal("too large");
     return null;
   }
   const body = await readAtMost(response, MAX_ICON_BYTES);
   if (body == null || body.length === 0) {
+    logRefusal(body == null ? "too large" : "empty");
     return null;
   }
+  log.info(`[kyanet] Icon fetched: ${contentType}, ${body.length} bytes`);
   return `data:${contentType};base64,${body.toString("base64")}`;
+}
+
+/**
+ * Logs why an icon wasn't fetched. The URL is left out on purpose: which sites are in the vault
+ * is vault data, and must not end up in the log file.
+ */
+function logRefusal(reason: string): void {
+  log.info(`[kyanet] Icon not fetched: ${reason}`);
 }
 
 /**
@@ -87,13 +113,14 @@ async function fetchIcon(url: string): Promise<string | null> {
 
   let result: string | null = null;
   try {
-    const response = await net.fetch(url, {
+    const response = await fetch(url, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
-      credentials: "omit",
       redirect: "follow",
+      headers: { accept: "image/*,*/*;q=0.8" },
     });
     result = await toImageDataUri(response);
-  } catch {
+  } catch (error) {
+    logRefusal(error instanceof Error ? error.name : "error");
     result = null;
   }
 
