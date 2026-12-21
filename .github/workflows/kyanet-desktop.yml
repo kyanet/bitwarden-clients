@@ -9,6 +9,8 @@ name: Patched desktop (Windows)
 # - On push of a change to the patches: rebuilds the latest official release with a new build
 #   number, so installed apps update to it.
 # - Manually: builds a given tag, or rebuilds the latest one with "force".
+# - Also, every time: applies and tests the patches on the official main, as an early warning
+#   before the next release (a separate issue; it never blocks a release).
 # - On failure: opens an issue in this fork.
 
 on:
@@ -165,6 +167,84 @@ jobs:
           npx jest -c libs/angular/jest.config.js libs/angular/src/vault/components/icon libs/angular/src/vault/components/kyanet
           npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet apps/desktop/src/main/menu
           npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options libs/vault/src/components/vault-items-table
+
+  test-upstream-main:
+    name: Early warning - patches on official main
+    # The official main is what the next releases are cut from. Applying and testing the patches
+    # on it shows, before a release, when an upstream change will break them. It never blocks a
+    # release; a failure opens (or comments on) its own issue, and a later success closes it.
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out official main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
+          ref: main
+          persist-credentials: false
+
+      - name: Check out the patches
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .kyanet
+          persist-credentials: false
+
+      - name: Apply patches
+        id: apply
+        run: python3 .kyanet/kyanet/apply.py .
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Type-check the patched libraries
+        run: |
+          npx tsc -p libs/common/tsconfig.json --noEmit
+          npx tsc -p libs/angular/tsconfig.json --noEmit
+          npx tsc -p libs/vault/tsconfig.json --noEmit
+          npx tsc -p apps/desktop/tsconfig.json --noEmit
+
+      - name: Test the patched code
+        run: |
+          npx jest -c libs/common/jest.config.js libs/common/src/vault/icon
+          npx jest -c libs/angular/jest.config.js libs/angular/src/vault/components/icon libs/angular/src/vault/components/kyanet
+          npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet apps/desktop/src/main/menu
+          npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options libs/vault/src/components/vault-items-table
+
+      - name: Report the result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Early warning: patches fail on official main"
+          existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          upstream=$(git rev-parse --short HEAD)
+          if [[ "$OUTCOME" == "success" ]]; then
+            if [[ -n "$existing" ]]; then
+              gh issue close "$existing" -R "$GITHUB_REPOSITORY" --comment "The patches apply and pass on official main again ($upstream): $RUN_URL"
+            fi
+            exit 0
+          fi
+          body="The patches failed on official main ($upstream): $RUN_URL
+
+          Releases are not affected yet: the official release that the app is built from still works. The next official release will likely break the build unless kyanet/apply.py or kyanet/files is updated for this upstream change."
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" -R "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
 
   build:
     name: Build Windows installer
