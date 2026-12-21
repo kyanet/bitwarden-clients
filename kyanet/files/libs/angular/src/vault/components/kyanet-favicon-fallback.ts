@@ -1,8 +1,8 @@
+import { Utils } from "@bitwarden/common/platform/misc/utils";
 import {
   getCustomIconImage,
   guessDomainFromAppUri,
 } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
-import { Utils } from "@bitwarden/common/platform/misc/utils";
 import {
   CipherViewLike,
   CipherViewLikeUtils,
