@@ -124,10 +124,40 @@ def patch_cipher_icon(root: Path) -> None:
     write(root, rel, ts)
 
 
+def patch_icon_component(root: Path) -> None:
+    """Favicon fallbacks next to the login page when the icons server has no icon."""
+    folder = "libs/angular/src/vault/components"
+    html_rel = f"{folder}/icon.component.html"
+    ts_rel = f"{folder}/icon.component.ts"
+
+    html = read(root, html_rel)
+    handler = '(error)="onImageError()"'
+    if html.count(handler) != 1:
+        raise PatchError(f"{html_rel}: expected exactly one {handler}")
+    html = html.replace(
+        handler, '(error)="kyanetRetryFavicon($event, cipher()) || onImageError()"'
+    )
+    write(root, html_rel, html)
+
+    ts = read(root, ts_rel)
+    anchor = re.search(r"\n  readonly cipher = input(?:\.required)?<[^\n]*\n", ts)
+    if anchor is None:
+        raise PatchError(f"{ts_rel}: cipher input not found")
+    ts = (
+        ts[: anchor.end()]
+        + "\n  /** [kyanet patch] Tries favicons next to the login page when the icon fails. */\n"
+        + "  protected readonly kyanetRetryFavicon = retryWithFaviconFallback;\n"
+        + ts[anchor.end() :]
+    )
+    ts = insert_import(ts, 'import { retryWithFaviconFallback } from "./kyanet-favicon-fallback";')
+    write(root, ts_rel, ts)
+
+
 PATCHES = [
     ("copy new files", copy_new_files),
     ("autofill options: full URI and app labels", patch_autofill_options_view),
     ("cipher icon: icon custom field", patch_cipher_icon),
+    ("icon component: favicon fallbacks", patch_icon_component),
 ]
 
 
