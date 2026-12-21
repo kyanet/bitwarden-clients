@@ -165,3 +165,20 @@ describe("buildCipherIcon for app URIs with the kyanet patch", () => {
     ).toBeNull();
   });
 });
+
+describe("the default icon for app logins (kyanet patch)", () => {
+  it("is a phone for an Android or iOS app, when no image is found", () => {
+    expect(buildCipherIcon(iconsServerUrl, createLogin("androidapp://example"), true).icon).toBe(
+      "bwi-mobile",
+    );
+    expect(
+      buildCipherIcon(iconsServerUrl, createLogin("iosapp://com.example.ios"), false).icon,
+    ).toBe("bwi-mobile");
+  });
+
+  it("stays the upstream icon for a website", () => {
+    expect(buildCipherIcon(iconsServerUrl, createLogin("https://example.com"), true).icon).toBe(
+      "bwi-globe",
+    );
+  });
+});

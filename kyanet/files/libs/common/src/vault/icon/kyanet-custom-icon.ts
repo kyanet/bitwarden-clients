@@ -115,3 +115,12 @@ export function getKyanetIconImage(
   const domain = guessDomainFromAppUri(CipherViewLikeUtils.uri(cipher));
   return domain == null ? null : `${iconsServerUrl}/${domain}/icon.png`;
 }
+
+/**
+ * [kyanet patch] The default icon for a login whose URI is an Android or iOS app, shown when no
+ * image is found: a phone, from Bitwarden's own icon font. Returns `null` for any other login.
+ */
+export function getKyanetLoginIcon(cipher: CipherViewLike): string | null {
+  const lowerUri = CipherViewLikeUtils.uri(cipher)?.trim().toLowerCase() ?? "";
+  return APP_URI_PREFIXES.some((prefix) => lowerUri.startsWith(prefix)) ? "bwi-mobile" : null;
+}

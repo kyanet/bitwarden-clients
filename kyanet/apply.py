@@ -111,7 +111,9 @@ def patch_cipher_icon(root: Path) -> None:
 
     insertion = (
         "\n"
-        '      // [kyanet patch] The "icon" custom field, or the website guessed from an app\'s ID.\n'
+        "      // [kyanet patch] A phone for an app; the \"icon\" custom field, or the website\n"
+        "      // guessed from an app's ID.\n"
+        "      icon = getKyanetLoginIcon(cipher) ?? icon;\n"
         "      image = showFavicon ? getKyanetIconImage(cipher, iconsServerUrl) : null;\n"
         "      if (image != null) {\n"
         '        fallbackImage = "images/bwi-globe.png";\n'
@@ -120,7 +122,9 @@ def patch_cipher_icon(root: Path) -> None:
     )
     ts = ts[: anchor.end()] + insertion + ts[anchor.end() :]
 
-    ts = insert_import(ts, 'import { getKyanetIconImage } from "./kyanet-custom-icon";')
+    ts = insert_import(
+        ts, 'import { getKyanetIconImage, getKyanetLoginIcon } from "./kyanet-custom-icon";'
+    )
     write(root, rel, ts)
 
 
@@ -279,7 +283,13 @@ def patch_desktop_fork_marks(root: Path) -> None:
     if about is None:
         raise PatchError(f"{rel}: the About information was not found")
     ts = ts[: about.end()] + " +\n          KYANET_FORK_NOTE" + ts[about.end() :]
-    ts = insert_import(ts, 'import { KYANET_FORK_NOTE } from "../kyanet-fork.main";')
+    version = 'this.localize("version", this._version)'
+    if ts.count(version) != 1:
+        raise PatchError(f"{rel}: the version line of the About information was not found")
+    ts = ts.replace(version, 'this.localize("version", kyanetVersionLabel(this._version))')
+    ts = insert_import(
+        ts, 'import { KYANET_FORK_NOTE, kyanetVersionLabel } from "../kyanet-fork.main";'
+    )
     write(root, rel, ts)
 
 

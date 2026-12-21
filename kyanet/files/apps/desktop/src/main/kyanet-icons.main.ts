@@ -70,16 +70,17 @@ export async function toImageDataUri(response: Response): Promise<string | null>
     logRefusal(body == null ? "too large" : "empty");
     return null;
   }
-  log.info(`[kyanet] Icon fetched: ${contentType}, ${body.length} bytes`);
+  log.debug(`[kyanet] Icon fetched: ${contentType}, ${body.length} bytes`);
   return `data:${contentType};base64,${body.toString("base64")}`;
 }
 
 /**
- * Logs why an icon wasn't fetched. The URL is left out on purpose: which sites are in the vault
+ * Logs why an icon wasn't fetched, at debug level: only development builds write it to the log
+ * file. The URL is left out on purpose: which sites are in the vault
  * is vault data, and must not end up in the log file.
  */
 function logRefusal(reason: string): void {
-  log.info(`[kyanet] Icon not fetched: ${reason}`);
+  log.debug(`[kyanet] Icon not fetched: ${reason}`);
 }
 
 /**
@@ -139,14 +140,14 @@ ipcMain.handle(KYANET_FETCH_ICON_CHANNEL, async (event, url: unknown) => {
   const frameUrl = event.senderFrame?.url ?? "";
   if (!APP_SCHEMES.some((scheme) => frameUrl.startsWith(scheme))) {
     // Only the scheme is logged: the frame's URL can hold vault data in its route.
-    log.info(`[kyanet] Icon request refused from a ${frameUrl.split(":")[0] || "unknown"} frame`);
+    log.debug(`[kyanet] Icon request refused from a ${frameUrl.split(":")[0] || "unknown"} frame`);
     return null;
   }
   if (!isFetchableIconUrl(url)) {
-    log.info("[kyanet] Icon request refused: not an http(s) URL");
+    log.debug("[kyanet] Icon request refused: not an http(s) URL");
     return null;
   }
   return fetchIcon(url);
 });
 
-log.info("[kyanet] Icon fetcher ready");
+log.debug("[kyanet] Icon fetcher ready");

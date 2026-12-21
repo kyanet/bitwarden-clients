@@ -88,7 +88,7 @@ function logToDesktop(message: string): void {
     globalThis as { ipc?: { platform?: { log?: (level: number, message: string) => unknown } } }
   ).ipc?.platform?.log;
   try {
-    void log?.(1, `[kyanet] ${message}`); // 1: LogLevel.Info
+    void log?.(0, `[kyanet] ${message}`); // 0: LogLevel.Debug, which release builds do not write
   } catch {
     // Logging must never break the icon.
   }

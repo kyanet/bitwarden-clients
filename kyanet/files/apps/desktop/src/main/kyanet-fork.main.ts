@@ -16,6 +16,21 @@ export const KYANET_FORK_NOTE =
   "Not affiliated with or endorsed by Bitwarden, Inc.\n" +
   KYANET_FORK_REPOSITORY;
 
+/**
+ * Returns the app version for "About Bitwarden", saying which build it is, so it isn't mistaken for
+ * an official version: `2026.11.206` → `2026.11.206 (kyanet build 6 of official 2026.11.2)`. The
+ * version's patch number is the official patch number times 100, plus the kyanet build number.
+ */
+export function kyanetVersionLabel(version: string): string {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (match == null || Number(match[3]) < 100) {
+    return version;
+  }
+  const patch = Number(match[3]);
+  const official = `${match[1]}.${match[2]}.${Math.floor(patch / 100)}`;
+  return `${version} (kyanet build ${patch % 100} of official ${official})`;
+}
+
 /** Returns the window title with the fork suffix, added once. */
 export function kyanetWindowTitle(title: string): string {
   return title.endsWith(KYANET_TITLE_SUFFIX) ? title : title + KYANET_TITLE_SUFFIX;
