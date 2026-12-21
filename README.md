@@ -5,6 +5,18 @@
 > **これは Bitwarden の非公式な改変版です。** Bitwarden, Inc. とは無関係で、同社の承認や保証は受けていません。不具合や問い合わせを公式に送らないでください。
 > Bitwarden is a trademark or registered trademark of Bitwarden, Inc. in the United States and/or other countries. This is an unofficial, modified build of the Bitwarden desktop client, not affiliated with or endorsed by Bitwarden, Inc.
 
+## 使う前に（安全性について）
+
+配布しているインストーラーは**コード署名されていません**。発行元を Windows が確認できない（SmartScreen で「発行元不明」と警告される）うえに、扱うのはパスワードです。他人が配布しているものをそのまま信じずに、次のどれかで確かめてから使ってください。
+
+1. **パッチを読む**: 公式のコードに対する変更は、このブランチの `kyanet/` 以下（`apply.py` と `files/`）だけです。分量は多くないので、手元の AI アシスタントに「公式に対して何を変えているか、危険な変更がないか」を評価させるのが手軽です。
+2. **このリポジトリの GitHub Actions がビルドしたものか確かめる**: リリースには、どのワークフローがどのコミットからビルドしたかの署名付き記録（build provenance attestation）を付けています。GitHub CLI で検証できます。
+   ```
+   gh attestation verify Bitwarden-Setup-2026.11.208.exe -R kyanet/bitwarden-clients
+   ```
+   リリースノートには SHA-256 も載せています。
+3. **自分でビルドする**: フォークして Actions を動かすか、公式の手順でビルドして `kyanet/apply.py` を当てれば、同じものが作れます。
+
 ## ライセンス
 
 - 元のソフトウェアは [bitwarden/clients](https://github.com/bitwarden/clients) の GPL v3.0 のコードです。ビルドは公式の OSS 版（`build:oss`）で、Bitwarden License v1.0 のコード（`bitwarden_license/` 配下）は含みません。
