@@ -1,5 +1,6 @@
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 import { Utils } from "@bitwarden/common/platform/misc/utils";
+import { kyanetDisplayableUri } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
 import {
   CipherViewLike,
   CipherViewLikeUtils,
@@ -19,9 +20,12 @@ export const KYANET_VAULT_COLUMNS = [
 
 type DateValue = Date | string | null | undefined;
 
-/** The first URI of a login, in full, or `undefined`. */
+/**
+ * The first URI of a login, in full, or `undefined`. A desktop app pairing URI is never shown, and
+ * a user name and password embedded in a URI are left out.
+ */
 export function kyanetWebsite(cipher: CipherViewLike): string | undefined {
-  return CipherViewLikeUtils.uri(cipher) || undefined;
+  return kyanetDisplayableUri(CipherViewLikeUtils.uri(cipher)) ?? undefined;
 }
 
 /** When the item was last updated, or `undefined` when unknown. */

@@ -37,6 +37,11 @@ describe("kyanet vault columns", () => {
     expect(kyanetWebsite(login(null))).toBeUndefined();
   });
 
+  it("hides desktop app pairing data and credentials in a URI", () => {
+    expect(kyanetWebsite(login("desktopapp://autotype?data=secret"))).toBeUndefined();
+    expect(kyanetWebsite(login("https://user:pw@example.com/a"))).toBe("https://example.com/a");
+  });
+
   it("reads dates from a cipher view", () => {
     const cipher = login(null, "2026-12-21T10:00:00Z", "2026-01-02T03:04:05Z");
     expect(kyanetRevisionDate(cipher)?.toISOString()).toBe("2026-12-21T10:00:00.000Z");

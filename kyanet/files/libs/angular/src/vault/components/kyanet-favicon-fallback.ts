@@ -38,7 +38,8 @@ export function getFaviconFallbacks(cipher: CipherViewLike): string[] {
   } catch {
     return [];
   }
-  if (url.hostname.endsWith(".onion") || url.hostname.endsWith(".i2p")) {
+  const bareHostname = url.hostname.replace(/\.$/, "");
+  if (bareHostname.endsWith(".onion") || bareHostname.endsWith(".i2p")) {
     return [];
   }
 

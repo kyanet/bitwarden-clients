@@ -52,6 +52,7 @@ jobs:
       actions: write
     outputs:
       tag: ${{ steps.find.outputs.tag }}
+      upstream_sha: ${{ steps.find.outputs.upstream_sha }}
       version: ${{ steps.find.outputs.version }}
       build: ${{ steps.find.outputs.build }}
       app_version: ${{ steps.find.outputs.app_version }}
@@ -81,6 +82,17 @@ jobs:
           version="${tag#desktop-v}"
           IFS=. read -r major minor patch <<< "$version"
 
+          # Pin the official tag to its commit: every job checks out this commit, so a branch with
+          # the tag's name, or a tag moved during the run, can't change what is tested and built.
+          upstream_sha=$(git ls-remote "https://github.com/$UPSTREAM_REPOSITORY" "refs/tags/$tag^{}" | cut -f1)
+          if [[ -z "$upstream_sha" ]]; then
+            upstream_sha=$(git ls-remote "https://github.com/$UPSTREAM_REPOSITORY" "refs/tags/$tag" | cut -f1)
+          fi
+          if [[ ! "$upstream_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not resolve the official tag $tag to a commit"
+            exit 1
+          fi
+
           # The patched app's version keeps the official major and minor and puts the official
           # patch and this fork's build number in its patch: official X.Y.Z, build N -> X.Y.(Z*100+N).
           # A rebuild of the same official release then gets a higher version, so installed apps
@@ -108,6 +120,7 @@ jobs:
           echo "Official tag: $tag, last build: $last_build, build a release: $release ($app_version)"
           {
             echo "tag=$tag"
+            echo "upstream_sha=$upstream_sha"
             echo "version=$version"
             echo "build=$build"
             echo "app_version=$app_version"
@@ -133,7 +146,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.UPSTREAM_REPOSITORY }}
-          ref: ${{ needs.check.outputs.tag }}
+          ref: ${{ needs.check.outputs.upstream_sha }}
           persist-credentials: false
 
       - name: Check out the patches
@@ -177,7 +190,8 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
     permissions:
       contents: read
-      issues: write
+    outputs:
+      upstream: ${{ steps.upstream.outputs.sha }}
     steps:
       - name: Check out official main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -185,6 +199,10 @@ jobs:
           repository: ${{ env.UPSTREAM_REPOSITORY }}
           ref: main
           persist-credentials: false
+
+      - name: Record the official commit
+        id: upstream
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Check out the patches
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -219,18 +237,28 @@ jobs:
           npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet apps/desktop/src/main/menu apps/desktop/src/vault/app/vault-v3
           npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options libs/vault/src/components/vault-items-table
 
+  report-upstream-main:
+    name: Early warning - report
+    # Separate from the job above, which runs the official main's code (its tests): only this job,
+    # which runs no official code, gets the token that can write issues.
+    needs: test-upstream-main
+    if: always() && needs.test-upstream-main.result != 'skipped' && needs.test-upstream-main.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
       - name: Report the result
-        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          OUTCOME: ${{ job.status }}
+          OUTCOME: ${{ needs.test-upstream-main.result }}
+          UPSTREAM: ${{ needs.test-upstream-main.outputs.upstream }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           title="Early warning: patches fail on official main"
           existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
             --jq "map(select(.title == \"$title\")) | .[0].number // empty")
-          upstream=$(git rev-parse --short HEAD)
+          upstream="${UPSTREAM:-unknown}"
           if [[ "$OUTCOME" == "success" ]]; then
             if [[ -n "$existing" ]]; then
               gh issue close "$existing" -R "$GITHUB_REPOSITORY" --comment "The patches apply and pass on official main again ($upstream): $RUN_URL"
@@ -263,7 +291,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.UPSTREAM_REPOSITORY }}
-          ref: ${{ needs.check.outputs.tag }}
+          ref: ${{ needs.check.outputs.upstream_sha }}
           persist-credentials: false
 
       - name: Check out the patches
@@ -347,6 +375,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
+          UPSTREAM_SHA: ${{ needs.check.outputs.upstream_sha }}
           VERSION: ${{ needs.check.outputs.version }}
           BUILD: ${{ needs.check.outputs.build }}
           APP_VERSION: ${{ needs.check.outputs.app_version }}
@@ -356,7 +385,7 @@ jobs:
           notes=$(cat <<EOF
           **Unofficial, modified build.** Not affiliated with or endorsed by Bitwarden, Inc. Bitwarden is a trademark or registered trademark of Bitwarden, Inc. in the United States and/or other countries. Please do not report problems with this build to Bitwarden.
 
-          A Windows build of the Bitwarden desktop client's open source (GPL v3.0) code, from the official [$TAG](https://github.com/$UPSTREAM_REPOSITORY/releases/tag/$TAG) with the kyanet patches (build $BUILD, patches from ${GITHUB_SHA:0:7}). Source: the official tag above and this repository's \`kyanet\` branch. The app's version is $APP_VERSION: the official patch number times 100, plus the build number.
+          A Windows build of the Bitwarden desktop client's open source (GPL v3.0) code, from the official [$TAG](https://github.com/$UPSTREAM_REPOSITORY/releases/tag/$TAG) (commit $UPSTREAM_SHA) with the kyanet patches (build $BUILD, patches from ${GITHUB_SHA:0:7}). Source: the official tag above and this repository's \`kyanet\` branch. The app's version is $APP_VERSION: the official patch number times 100, plus the build number.
 
           - View mode shows each login URI in full, and labels Android and iOS app URIs as apps.
           - A custom field named \`icon\` sets a login's icon.
@@ -367,7 +396,8 @@ jobs:
 
           **Before you install:** the installer is not code-signed (Windows SmartScreen warns before it runs), and this is a password manager. Check what you install:
           - Review the patches: they are the \`kyanet/\` folder of this repository's \`kyanet\` branch, applied to the official tag above. An AI assistant can help you review the changes.
-          - Check that this installer was built by this repository's workflow: \`gh attestation verify <installer>.exe -R $GITHUB_REPOSITORY\`
+          - Check that this installer was built by this repository's workflow: \`gh attestation verify <installer>.exe -R $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/kyanet-desktop.yml --source-ref refs/heads/kyanet\`
+          - Note that the app's automatic updates do not check this attestation: they trust this repository's releases.
           - Or build it yourself from the same sources.
 
           SHA-256:

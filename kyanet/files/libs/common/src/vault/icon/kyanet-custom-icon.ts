@@ -1,3 +1,4 @@
+import { isDesktopAppUri } from "../../desktop-native/models/desktop-autotype-pairing-uri";
 import { Utils } from "../../platform/misc/utils";
 import { CipherViewLike, CipherViewLikeUtils } from "../utils/cipher-view-like-utils";
 
@@ -123,4 +124,19 @@ export function getKyanetIconImage(
 export function getKyanetLoginIcon(cipher: CipherViewLike): string | null {
   const lowerUri = CipherViewLikeUtils.uri(cipher)?.trim().toLowerCase() ?? "";
   return APP_URI_PREFIXES.some((prefix) => lowerUri.startsWith(prefix)) ? "bwi-mobile" : null;
+}
+
+/**
+ * [kyanet patch] Returns a login URI for display in full, or `null` when it must not be shown:
+ * a desktop app pairing URI (its data must never be shown, as upstream does). A user name and
+ * password embedded in the URI (`https://user:pass@host/`) are removed, so they aren't exposed on
+ * screen.
+ */
+export function kyanetDisplayableUri(uri: string | null | undefined): string | null {
+  if (uri == null || uri.trim() === "" || isDesktopAppUri(uri)) {
+    return null;
+  }
+  const trimmed = uri.trim();
+  const credentials = /^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/i.exec(trimmed);
+  return credentials == null ? trimmed : credentials[1] + trimmed.slice(credentials[0].length);
 }

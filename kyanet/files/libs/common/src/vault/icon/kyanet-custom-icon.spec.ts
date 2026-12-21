@@ -10,6 +10,7 @@ import {
   getCustomIconImage,
   guessDomainFromAppId,
   guessDomainFromAppUri,
+  kyanetDisplayableUri,
 } from "./kyanet-custom-icon";
 
 const iconsServerUrl = "https://icons.example";
@@ -180,5 +181,30 @@ describe("the default icon for app logins (kyanet patch)", () => {
     expect(buildCipherIcon(iconsServerUrl, createLogin("https://example.com"), true).icon).toBe(
       "bwi-globe",
     );
+  });
+});
+
+describe("kyanetDisplayableUri (kyanet patch)", () => {
+  it("shows a URI in full", () => {
+    expect(kyanetDisplayableUri(" https://example.com/login?x=1 ")).toBe(
+      "https://example.com/login?x=1",
+    );
+  });
+
+  it("removes a user name and password embedded in the URI", () => {
+    expect(kyanetDisplayableUri("https://user:secret@example.com/login")).toBe(
+      "https://example.com/login",
+    );
+    expect(kyanetDisplayableUri("ftp://user@example.com/")).toBe("ftp://example.com/");
+  });
+
+  it("never shows a desktop app pairing URI", () => {
+    expect(kyanetDisplayableUri("desktopapp://autotype?version=1.0.0&data=secret")).toBeNull();
+    expect(kyanetDisplayableUri(" desktopapp://autotype?data=secret")).toBeNull();
+  });
+
+  it("shows nothing for an empty URI", () => {
+    expect(kyanetDisplayableUri("  ")).toBeNull();
+    expect(kyanetDisplayableUri(undefined)).toBeNull();
   });
 });

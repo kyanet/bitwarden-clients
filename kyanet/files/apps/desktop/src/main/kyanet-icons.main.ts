@@ -1,3 +1,6 @@
+import * as path from "path";
+import { pathToFileURL } from "url";
+
 import { ipcMain } from "electron";
 import log from "electron-log";
 
@@ -14,16 +17,36 @@ import log from "electron-log";
 export const KYANET_FETCH_ICON_CHANNEL = "kyanet.fetchIcon";
 
 /**
- * The app's own renderer schemes; requests from any other frame are refused. Release builds load
- * the renderer from `file:`, newer ones from the `bw-desktop-file:` scheme. The main window never
- * navigates to another site (window.main.ts cancels it), so no web page runs in these frames.
+ * Whether a frame URL is the app's own renderer bundle, the same check as upstream's
+ * `WindowMain.isLocalBundleUrl`: `bw-desktop-file://bundle/...`, or the bundle's own `index.html`
+ * over `file:` (release builds still load it that way). Any other `file:` page is refused, so a
+ * local HTML file that somehow ended up in a frame can't use the fetcher.
  */
-const APP_SCHEMES = ["bw-desktop-file:", "file:"];
+export function isAppFrameUrl(url: string, bundleDir: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "bw-desktop-file:") {
+    return parsed.hostname === "bundle";
+  }
+  if (parsed.protocol === "file:") {
+    const bundlePathname = pathToFileURL(path.join(bundleDir, "index.html")).pathname;
+    return parsed.host === "" && parsed.pathname === bundlePathname;
+  }
+  return false;
+}
+
 const MAX_ICON_BYTES = 512 * 1024;
 const TIMEOUT_MS = 10_000;
 const MAX_CACHE_ENTRIES = 500;
+/** The cache's total size limit, so many large icons can't use up memory. */
+const MAX_CACHE_BYTES = 16 * 1024 * 1024;
 
 const cache = new Map<string, string | null>();
+let cacheBytes = 0;
 
 /** Returns whether the URL may be fetched: a valid http or https URL. */
 export function isFetchableIconUrl(url: unknown): url is string {
@@ -111,11 +134,22 @@ async function readAtMost(response: Response, maxBytes: number): Promise<Buffer 
   return Buffer.concat(chunks);
 }
 
-async function fetchIcon(url: string): Promise<string | null> {
-  if (cache.has(url)) {
-    return cache.get(url) ?? null;
-  }
+/** Fetches in progress, so that the same icon requested twice at once is fetched once. */
+const inFlight = new Map<string, Promise<string | null>>();
 
+function fetchIcon(url: string): Promise<string | null> {
+  if (cache.has(url)) {
+    return Promise.resolve(cache.get(url) ?? null);
+  }
+  let pending = inFlight.get(url);
+  if (pending == null) {
+    pending = fetchAndCacheIcon(url).finally(() => inFlight.delete(url));
+    inFlight.set(url, pending);
+  }
+  return pending;
+}
+
+async function fetchAndCacheIcon(url: string): Promise<string | null> {
   let result: string | null = null;
   try {
     const response = await fetch(url, {
@@ -129,16 +163,32 @@ async function fetchIcon(url: string): Promise<string | null> {
     result = null;
   }
 
-  if (cache.size >= MAX_CACHE_ENTRIES) {
-    cache.delete(cache.keys().next().value as string);
-  }
-  cache.set(url, result);
+  cacheIcon(url, result);
   return result;
+}
+
+/** Adds an icon to the cache, dropping the oldest entries past the count or size limit. */
+function cacheIcon(url: string, dataUri: string | null): void {
+  if (cache.has(url)) {
+    cacheBytes -= cache.get(url)?.length ?? 0;
+    cache.delete(url);
+  }
+  const size = dataUri?.length ?? 0;
+  while (
+    cache.size > 0 &&
+    (cache.size >= MAX_CACHE_ENTRIES || cacheBytes + size > MAX_CACHE_BYTES)
+  ) {
+    const oldest = cache.keys().next().value as string;
+    cacheBytes -= cache.get(oldest)?.length ?? 0;
+    cache.delete(oldest);
+  }
+  cache.set(url, dataUri);
+  cacheBytes += size;
 }
 
 ipcMain.handle(KYANET_FETCH_ICON_CHANNEL, async (event, url: unknown) => {
   const frameUrl = event.senderFrame?.url ?? "";
-  if (!APP_SCHEMES.some((scheme) => frameUrl.startsWith(scheme))) {
+  if (event.senderFrame !== event.sender.mainFrame || !isAppFrameUrl(frameUrl, __dirname)) {
     // Only the scheme is logged: the frame's URL can hold vault data in its route.
     log.debug(`[kyanet] Icon request refused from a ${frameUrl.split(":")[0] || "unknown"} frame`);
     return null;

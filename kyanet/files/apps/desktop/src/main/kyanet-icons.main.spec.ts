@@ -4,7 +4,10 @@ jest.mock("electron-log", () => ({
   default: { info: jest.fn(), debug: jest.fn() },
 }));
 
-import { isFetchableIconUrl, toImageDataUri } from "./kyanet-icons.main";
+import * as path from "path";
+import { pathToFileURL } from "url";
+
+import { isAppFrameUrl, isFetchableIconUrl, toImageDataUri } from "./kyanet-icons.main";
 
 /** A minimal stand-in for a fetch Response, since the test environment has none. */
 function fakeResponse(body: Uint8Array, status: number, contentType: string): Response {
@@ -87,5 +90,24 @@ describe("kyanet icon fetcher", () => {
       "image/png",
     );
     expect(await toImageDataUri(response)).toBe("data:image/png;base64,AQID");
+  });
+
+  describe("isAppFrameUrl", () => {
+    const bundleDir = path.resolve("/app/build");
+    const bundleIndex = pathToFileURL(path.join(bundleDir, "index.html")).href;
+
+    it.each([
+      [bundleIndex, true],
+      [bundleIndex + "#/vault", true],
+      ["bw-desktop-file://bundle/index.html#/vault", true],
+      [pathToFileURL(path.join(bundleDir, "other.html")).href, false],
+      [pathToFileURL(path.resolve("/tmp/evil.html")).href, false],
+      ["file://attacker.example/app/build/index.html", false],
+      ["bw-desktop-file://other/index.html", false],
+      ["https://example.com/", false],
+      ["", false],
+    ])("isAppFrameUrl(%p) is %p", (url, expected) => {
+      expect(isAppFrameUrl(url, bundleDir)).toBe(expected);
+    });
   });
 });
