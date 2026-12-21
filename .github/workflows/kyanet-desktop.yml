@@ -299,10 +299,15 @@ jobs:
         run: |
           set -euo pipefail
           title="Patched build failed for ${TAG:-the latest release}"
-          if gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then
-            echo "An open issue already reports this failure."
-            exit 0
-          fi
-          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The patched desktop workflow failed: $RUN_URL
+          body="The patched desktop workflow failed: $RUN_URL (commit ${GITHUB_SHA:0:7}, ${{ github.event_name }})
 
           If the \"Apply patches\" step failed, the official code that a patch edits has changed: update kyanet/apply.py."
+          # One open issue per official release: a later failure for the same release is added to it
+          # as a comment, so each failure still sends a notification.
+          existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" -R "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
