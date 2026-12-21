@@ -164,7 +164,7 @@ jobs:
           npx jest -c libs/common/jest.config.js libs/common/src/vault/icon
           npx jest -c libs/angular/jest.config.js libs/angular/src/vault/components/icon libs/angular/src/vault/components/kyanet
           npx jest -c apps/desktop/jest.config.js apps/desktop/src/main/kyanet
-          npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options
+          npx jest -c libs/vault/jest.config.js libs/vault/src/cipher-view/autofill-options libs/vault/src/components/vault-items-table
 
   build:
     name: Build Windows installer
@@ -269,6 +269,7 @@ jobs:
           - A custom field named \`icon\` sets a login's icon.
           - When the icons server has no icon, the app looks for favicon.ico next to the login page.
           - The desktop app fetches such icons in its main process, so sites that block embedding their images still show.
+          - The vault list has Website, Updated and Created columns, which "Customize your view" can hide.
           - Updates come from this fork's releases.
 
           The installer is not code-signed, so Windows SmartScreen warns before it runs.

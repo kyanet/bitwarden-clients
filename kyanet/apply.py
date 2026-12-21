@@ -166,12 +166,116 @@ def patch_desktop_icon_fetcher(root: Path) -> None:
     write(root, preload_rel, insert_import(preload, 'import "./kyanet-icons.preload";'))
 
 
+KYANET_TABLE_COLUMNS_HTML = """  <!-- [kyanet patch] Website -->
+  <bit-column
+    removable
+    [label]="kyanet.labels.website"
+    sortable
+    [sortFn]="kyanet.sortByWebsite"
+    width="minmax(160px, 1fr)"
+  >
+    <bit-header-cell>{{ kyanet.labels.website }}</bit-header-cell>
+    <bit-cell
+      *bitCellDef="table.columns.kyanetWebsite; let row"
+      [class.tw-cursor-pointer]="itemAction() != null"
+      (click)="onCellActivate(row, $event)"
+    >
+      @let website = kyanet.website(row);
+      @if (website) {
+        <span class="tw-block tw-truncate tw-text-muted" [title]="website">{{ website }}</span>
+      } @else {
+        <span class="tw-text-muted" aria-hidden="true">&mdash;</span>
+      }
+    </bit-cell>
+  </bit-column>
+
+  <!-- [kyanet patch] Updated -->
+  <bit-column
+    removable
+    [label]="kyanet.labels.updated"
+    sortable
+    [sortFn]="kyanet.sortByUpdated"
+    width="minmax(130px, 160px)"
+  >
+    <bit-header-cell>{{ kyanet.labels.updated }}</bit-header-cell>
+    <bit-cell
+      *bitCellDef="table.columns.kyanetUpdated; let row"
+      [class.tw-cursor-pointer]="itemAction() != null"
+      (click)="onCellActivate(row, $event)"
+    >
+      <span class="tw-whitespace-nowrap tw-text-muted">{{ kyanet.updated(row) }}</span>
+    </bit-cell>
+  </bit-column>
+
+  <!-- [kyanet patch] Created -->
+  <bit-column
+    removable
+    [label]="kyanet.labels.created"
+    sortable
+    [sortFn]="kyanet.sortByCreated"
+    width="minmax(130px, 160px)"
+  >
+    <bit-header-cell>{{ kyanet.labels.created }}</bit-header-cell>
+    <bit-cell
+      *bitCellDef="table.columns.kyanetCreated; let row"
+      [class.tw-cursor-pointer]="itemAction() != null"
+      (click)="onCellActivate(row, $event)"
+    >
+      <span class="tw-whitespace-nowrap tw-text-muted">{{ kyanet.created(row) }}</span>
+    </bit-cell>
+  </bit-column>
+
+"""
+
+
+def patch_vault_items_table(root: Path) -> None:
+    """Vault items table: Website, Updated and Created columns."""
+    folder = "libs/vault/src/components/vault-items-table"
+    ts_rel = f"{folder}/vault-items-table.component.ts"
+    html_rel = f"{folder}/vault-items-table.component.html"
+
+    ts = read(root, ts_rel)
+    columns = re.search(r'export const VAULT_COLUMNS = Object\.freeze\(\[[^\]]*?\n  "actions",', ts)
+    if columns is None:
+        raise PatchError(f'{ts_rel}: VAULT_COLUMNS ending with "actions" not found')
+    before_actions = columns.end() - len('\n  "actions",')
+    ts = (
+        ts[:before_actions]
+        + '\n  "kyanetWebsite",\n  "kyanetUpdated",\n  "kyanetCreated",'
+        + ts[before_actions:]
+    )
+
+    component = re.search(r"\nexport class VaultItemsTableComponent[^{\n]*\{\n", ts)
+    if component is None:
+        raise PatchError(f"{ts_rel}: VaultItemsTableComponent class not found")
+    if "inject(I18nService)" not in ts:
+        raise PatchError(f"{ts_rel}: the component no longer injects I18nService")
+    ts = (
+        ts[: component.end()]
+        + "  /** [kyanet patch] The Website, Updated and Created columns. */\n"
+        + "  protected readonly kyanet = kyanetVaultColumns(inject(I18nService));\n\n"
+        + ts[component.end() :]
+    )
+    ts = insert_import(ts, 'import { kyanetVaultColumns } from "./kyanet-vault-columns";')
+    write(root, ts_rel, ts)
+
+    html = read(root, html_rel)
+    for anchor in ("  <!-- Host-provided column -->\n", "  <!-- Options -->\n"):
+        if html.count(anchor) == 1:
+            html = html.replace(anchor, KYANET_TABLE_COLUMNS_HTML + anchor)
+            break
+    else:
+        raise PatchError(f"{html_rel}: the place before the host-provided or Options column not found")
+    write(root, html_rel, html)
+
+
 PATCHES = [
     ("copy new files", copy_new_files),
     ("autofill options: full URI and app labels", patch_autofill_options_view),
     ("cipher icon: icon custom field and app websites", patch_cipher_icon),
     ("icon component: favicon fallbacks", patch_icon_component),
     ("desktop: icon fetcher in the main process", patch_desktop_icon_fetcher),
+    ("vault items table: Website, Updated and Created columns", patch_vault_items_table),
 ]
 
 

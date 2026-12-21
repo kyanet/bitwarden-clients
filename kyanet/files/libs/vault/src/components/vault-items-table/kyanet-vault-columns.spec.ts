@@ -1,0 +1,73 @@
+import { CipherType } from "@bitwarden/common/vault/enums/cipher-type";
+import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+import { LoginUriView } from "@bitwarden/common/vault/models/view/login-uri.view";
+import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
+
+import {
+  formatKyanetDate,
+  kyanetCreationDate,
+  kyanetRevisionDate,
+  kyanetWebsite,
+  sortByKyanetCreationDate,
+  sortByKyanetRevisionDate,
+  sortByKyanetWebsite,
+} from "./kyanet-vault-columns";
+
+function login(uri: string | null, revisionDate?: string, creationDate?: string): CipherView {
+  const cipher = new CipherView();
+  cipher.type = CipherType.Login;
+  cipher.login = new LoginView();
+  if (uri != null) {
+    cipher.login.uris = [Object.assign(new LoginUriView(), { uri })];
+  }
+  // A new CipherView is dated now; leave the dates out unless the test gives them.
+  cipher.revisionDate = (revisionDate ? new Date(revisionDate) : undefined) as Date;
+  cipher.creationDate = (creationDate ? new Date(creationDate) : undefined) as Date;
+  return cipher;
+}
+
+describe("kyanet vault columns", () => {
+  it("shows the first URI in full", () => {
+    expect(kyanetWebsite(login("https://example.com/register"))).toBe(
+      "https://example.com/register",
+    );
+    expect(kyanetWebsite(login(null))).toBeUndefined();
+  });
+
+  it("reads dates from a cipher view", () => {
+    const cipher = login(null, "2026-12-21T10:00:00Z", "2026-01-02T03:04:05Z");
+    expect(kyanetRevisionDate(cipher)?.toISOString()).toBe("2026-12-21T10:00:00.000Z");
+    expect(kyanetCreationDate(cipher)?.toISOString()).toBe("2026-01-02T03:04:05.000Z");
+  });
+
+  it("reads dates given as strings, as in list views", () => {
+    const listView = { revisionDate: "2026-12-21T10:00:00Z", creationDate: "bad" } as any;
+    expect(kyanetRevisionDate(listView)?.toISOString()).toBe("2026-12-21T10:00:00.000Z");
+    expect(kyanetCreationDate(listView)).toBeUndefined();
+  });
+
+  it("formats a date for a cell, and nothing for no date", () => {
+    expect(formatKyanetDate(new Date(2026, 11, 21, 23, 12), "ja")).toBe("2026/12/21 23:12");
+    expect(formatKyanetDate(undefined)).toBe("");
+  });
+
+  it("sorts websites alphabetically, with items without one last", () => {
+    const items = [login(null), login("https://b.example"), login("https://A.example")];
+    const sorted = [...items].sort(sortByKyanetWebsite).map((c) => kyanetWebsite(c));
+    expect(sorted).toEqual(["https://A.example", "https://b.example", undefined]);
+  });
+
+  it("sorts by date, with items without one last", () => {
+    const items = [
+      login(null, "2026-03-01T00:00:00Z", "2025-03-01T00:00:00Z"),
+      login(null),
+      login(null, "2026-01-01T00:00:00Z", "2025-05-01T00:00:00Z"),
+    ];
+    expect(
+      [...items].sort(sortByKyanetRevisionDate).map((c) => c.revisionDate?.getMonth()),
+    ).toEqual([0, 2, undefined]);
+    expect(
+      [...items].sort(sortByKyanetCreationDate).map((c) => c.creationDate?.getMonth()),
+    ).toEqual([2, 4, undefined]);
+  });
+});
