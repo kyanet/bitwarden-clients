@@ -1,4 +1,6 @@
 import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
+import { Utils } from "@bitwarden/common/platform/misc/utils";
+import { guessDomainFromAppUri } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
 import {
   CipherViewLike,
   CipherViewLikeUtils,
@@ -72,10 +74,37 @@ function compareMissingLast<T>(
   return compare(a, b);
 }
 
+/**
+ * The key the Website column sorts by: the registrable domain first, so that a company's sites
+ * sort together (`biz.example.co.jp` and `direct.example.co.jp` under `example.co.jp`), then the
+ * hostname, then the whole URI. An Android or iOS app sorts under the domain guessed from its ID.
+ */
+export function kyanetWebsiteSortKey(cipher: CipherViewLike): string[] | undefined {
+  const uri = kyanetWebsite(cipher)?.trim().toLowerCase();
+  if (!uri) {
+    return undefined;
+  }
+  const appDomain = guessDomainFromAppUri(uri);
+  if (appDomain != null) {
+    return [appDomain, "\uffff", uri]; // After the domain's websites.
+  }
+  const hostname = Utils.getHostname(uri) ?? uri;
+  const domain = Utils.getDomain(uri) ?? hostname;
+  return [domain, hostname, uri];
+}
+
+function compareKeys(a: string[], b: string[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const result = (a[i] ?? "").localeCompare(b[i] ?? "");
+    if (result !== 0) {
+      return result;
+    }
+  }
+  return 0;
+}
+
 export const sortByKyanetWebsite = (a: CipherViewLike, b: CipherViewLike): number =>
-  compareMissingLast(kyanetWebsite(a)?.toLowerCase(), kyanetWebsite(b)?.toLowerCase(), (x, y) =>
-    x.localeCompare(y),
-  );
+  compareMissingLast(kyanetWebsiteSortKey(a), kyanetWebsiteSortKey(b), compareKeys);
 
 export const sortByKyanetRevisionDate = (a: CipherViewLike, b: CipherViewLike): number =>
   compareMissingLast(

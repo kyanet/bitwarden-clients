@@ -51,10 +51,26 @@ describe("kyanet vault columns", () => {
     expect(formatKyanetDate(undefined)).toBe("");
   });
 
-  it("sorts websites alphabetically, with items without one last", () => {
-    const items = [login(null), login("https://b.example"), login("https://A.example")];
+  it("sorts websites by registrable domain, then hostname, with items without one last", () => {
+    const items = [
+      login(null),
+      login("https://www.zeta.com/"),
+      login("https://direct.example.co.jp/login"),
+      login("androidapp://jp.co.example.mobile"),
+      login("https://biz.example.co.jp/web/id/login"),
+      login("https://alpha.com"),
+      login("https://example.co.jp/"),
+    ];
     const sorted = [...items].sort(sortByKyanetWebsite).map((c) => kyanetWebsite(c));
-    expect(sorted).toEqual(["https://A.example", "https://b.example", undefined]);
+    expect(sorted).toEqual([
+      "https://alpha.com",
+      "https://biz.example.co.jp/web/id/login",
+      "https://direct.example.co.jp/login",
+      "https://example.co.jp/",
+      "androidapp://jp.co.example.mobile",
+      "https://www.zeta.com/",
+      undefined,
+    ]);
   });
 
   it("sorts by date, with items without one last", () => {
