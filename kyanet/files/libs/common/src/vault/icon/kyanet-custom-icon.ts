@@ -9,7 +9,7 @@ export const CUSTOM_ICON_FIELD_NAME = "icon";
  * (case-insensitive), or `null` when it has none. The field's value may be:
  * - an image URL with a path (e.g. `https://example.com/favicon.ico`) or a `data:image/...` URI,
  *   used as is
- * - a hostname or a site URL without a path (e.g. `smbc.co.jp`), whose favicon is fetched from the
+ * - a hostname or a site URL without a path (e.g. `example.com`), whose favicon is fetched from the
  *   icons server in place of the login's own website
  */
 export function getCustomIconImage(
