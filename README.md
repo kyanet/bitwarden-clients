@@ -2,6 +2,16 @@
 
 公式の [bitwarden/clients](https://github.com/bitwarden/clients) のデスクトップ版（Windows）に、個人用のパッチを当ててビルドするためのブランチです。公式のコードはこのブランチには含めず、ビルドのたびに公式のリリースタグから取得してパッチを当てます。
 
+> **これは Bitwarden の非公式な改変版です。** Bitwarden, Inc. とは無関係で、同社の承認や保証は受けていません。不具合や問い合わせを公式に送らないでください。
+> Bitwarden is a trademark or registered trademark of Bitwarden, Inc. in the United States and/or other countries. This is an unofficial, modified build of the Bitwarden desktop client, not affiliated with or endorsed by Bitwarden, Inc.
+
+## ライセンス
+
+- 元のソフトウェアは [bitwarden/clients](https://github.com/bitwarden/clients) の GPL v3.0 のコードです。ビルドは公式の OSS 版（`build:oss`）で、Bitwarden License v1.0 のコード（`bitwarden_license/` 配下）は含みません。
+- このブランチのパッチ（`kyanet/` 以下）も GPL v3.0 で提供します。
+- 配布しているインストーラーは、リリースノートに記載した公式タグに、このブランチの同じくリリースノートに記載したコミットのパッチを当ててビルドしたものです。対応するソースはどちらも公開されています。
+- 改変: 2026年12月から kyanet が改変しています（内容は下記「パッチの内容」と、このブランチのコミット履歴のとおり）。
+
 ## パッチの内容
 
 | パッチ | 内容 |

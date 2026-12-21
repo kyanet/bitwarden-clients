@@ -263,7 +263,9 @@ jobs:
         run: |
           set -euo pipefail
           notes=$(cat <<EOF
-          Bitwarden desktop for Windows, built from the official [$TAG](https://github.com/$UPSTREAM_REPOSITORY/releases/tag/$TAG) with the kyanet patches (build $BUILD, from ${GITHUB_SHA:0:7}). The app's version is $APP_VERSION: the official patch number times 100, plus the build number.
+          **Unofficial, modified build.** Not affiliated with or endorsed by Bitwarden, Inc. Bitwarden is a trademark or registered trademark of Bitwarden, Inc. in the United States and/or other countries. Please do not report problems with this build to Bitwarden.
+
+          A Windows build of the Bitwarden desktop client's open source (GPL v3.0) code, from the official [$TAG](https://github.com/$UPSTREAM_REPOSITORY/releases/tag/$TAG) with the kyanet patches (build $BUILD, patches from ${GITHUB_SHA:0:7}). Source: the official tag above and this repository's \`kyanet\` branch. The app's version is $APP_VERSION: the official patch number times 100, plus the build number.
 
           - View mode shows each login URI in full, and labels Android and iOS app URIs as apps.
           - A custom field named \`icon\` sets a login's icon.
@@ -279,7 +281,7 @@ jobs:
           # notes): if a later commit changed this workflow, GitHub refuses to let the workflow token
           # create a tag on an older commit, as that would roll the workflow file back.
           gh release create "v$APP_VERSION" dist/* -R "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_REF_NAME" --title "Bitwarden $VERSION (kyanet patched, build $BUILD)" --notes "$notes"
+            --target "$GITHUB_REF_NAME" --title "kyanet patched build $APP_VERSION (unofficial, based on Bitwarden $VERSION)" --notes "$notes"
 
   report-failure:
     name: Report failure
