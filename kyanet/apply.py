@@ -178,7 +178,7 @@ KYANET_TABLE_COLUMNS_HTML = """  <!-- [kyanet patch] Website -->
     [label]="kyanet.labels.website"
     sortable
     [sortFn]="kyanet.sortByWebsite"
-    width="minmax(160px, 1fr)"
+    width="minmax(200px, 2fr)"
   >
     <bit-header-cell>{{ kyanet.labels.website }}</bit-header-cell>
     <bit-cell
