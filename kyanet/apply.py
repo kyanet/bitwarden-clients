@@ -351,6 +351,115 @@ def patch_desktop_keep_scroll(root: Path) -> None:
     write(root, rel, html)
 
 
+KYANET_HIGHLIGHT_SPEC = """    it("[kyanet patch] highlights the row of the open item", () => {
+      renderRows();
+      const open = signal<{ id: string } | null>({ id: "b" });
+      TestBed.runInInjectionContext(() => kyanetTrackActiveCipher(open));
+      fixture.detectChanges();
+
+      const marked = fixture.nativeElement.querySelectorAll("bit-row [data-kyanet-active]");
+      expect(marked).toHaveLength(1);
+      expect(marked[0].closest("bit-row").textContent).toContain("Bank");
+
+      open.set({ id: "a" });
+      fixture.detectChanges();
+      const moved = fixture.nativeElement.querySelectorAll("bit-row [data-kyanet-active]");
+      expect(moved).toHaveLength(1);
+      expect(moved[0].closest("bit-row").textContent).toContain("Amazon");
+
+      kyanetShowNoActiveCipher();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll("bit-row [data-kyanet-active]")).toHaveLength(0);
+      open.set(null);
+    });
+
+"""
+
+
+def patch_highlight_open_item(root: Path) -> None:
+    """Vault items table: highlight the row of the item open in the side panel."""
+    # The name cell (a column that cannot be hidden) carries a marker that the row styles off,
+    # like the row's selection checkbox does upstream.
+    html_rel = "libs/vault/src/components/vault-items-table/vault-items-table.component.html"
+    html = read(root, html_rel)
+    name_cell = '      *bitCellDef="table.columns.name; let row"\n'
+    if html.count(name_cell) != 1:
+        raise PatchError(f"{html_rel}: the name cell was not found")
+    html = html.replace(
+        name_cell,
+        name_cell + '      [attr.data-kyanet-active]="kyanet.isActive(row) ? \'\' : null"\n',
+    )
+    write(root, html_rel, html)
+
+    # A rendering test next to upstream's row tests, when they are still laid out as expected.
+    spec_path = root / "libs/vault/src/components/vault-items-table/vault-items-table.component.spec.ts"
+    anchor = '    it("runs itemAction from any data cell, not just the name button", () => {\n'
+    if spec_path.exists():
+        spec = spec_path.read_text(encoding="utf-8")
+        if spec.count(anchor) == 1 and "function renderRows(" in spec:
+            spec = spec.replace(anchor, KYANET_HIGHLIGHT_SPEC + anchor)
+            spec = insert_import(
+                spec,
+                'import { kyanetShowNoActiveCipher, kyanetTrackActiveCipher } from "./kyanet-active-cipher";',
+            )
+            spec_path.write_text(spec, encoding="utf-8", newline="\n")
+
+    row_rel = "libs/components/src/table/v2/bit-row.component.ts"
+    row = read(root, row_rel)
+    checked = '            "has-[[data-selection-input]:checked]:tw-bg-bg-brand-soft",\n'
+    if row.count(checked) != 1:
+        raise PatchError(f"{row_rel}: the selected-row style was not found")
+    row = row.replace(
+        checked,
+        checked
+        + "            // [kyanet patch] The row of the item open in the side panel. Tailwind puts\n"
+        + "            // has-* rules after hover ones, so it stays while the pointer is over it.\n"
+        + '            "has-[[data-kyanet-active]]:tw-bg-bg-brand-soft",\n',
+    )
+    write(root, row_rel, row)
+
+    index_rel = "libs/vault/src/components/vault-items-table/index.ts"
+    index = read(root, index_rel)
+    index += (
+        "// [kyanet patch]\n"
+        "export { kyanetShowNoActiveCipher, kyanetTrackActiveCipher } from "
+        '"./kyanet-active-cipher";\n'
+    )
+    write(root, index_rel, index)
+
+    vault_rel = "apps/desktop/src/vault/app/vault-v3/vault.component.ts"
+    vault = read(root, vault_rel)
+    field = "  protected readonly cipher = signal<CipherView | null>(null);\n"
+    if vault.count(field) != 1:
+        raise PatchError(f"{vault_rel}: the open item's signal was not found")
+    vault = vault.replace(
+        field,
+        field
+        + "  // [kyanet patch] Highlights the open item's row in the list.\n"
+        + "  protected readonly kyanetActiveCipher = kyanetTrackActiveCipher(this.cipher);\n",
+    )
+    drawer = "    this.activeDrawerRef = drawerRef;\n"
+    if vault.count(drawer) != 1 or "formConfig: CipherFormConfig," not in vault:
+        raise PatchError(f"{vault_rel}: the place where the side panel opens was not found")
+    vault = vault.replace(
+        drawer,
+        drawer
+        + '    // [kyanet patch] A new or cloned item has no row yet, so no row is highlighted.\n'
+        + '    if (formConfig.mode === "add" || formConfig.mode === "clone") {\n'
+        + "      kyanetShowNoActiveCipher();\n"
+        + "    }\n",
+    )
+    vault_import = '} from "@bitwarden/vault";\n'
+    if vault.count(vault_import) != 1:
+        raise PatchError(f"{vault_rel}: the import from @bitwarden/vault was not found")
+    vault = vault.replace(
+        vault_import,
+        vault_import
+        + 'import { kyanetShowNoActiveCipher, kyanetTrackActiveCipher } from "@bitwarden/vault";\n',
+    )
+    write(root, vault_rel, vault)
+
+
 PATCHES = [
     ("copy new files", copy_new_files),
     ("autofill options: full URI and app labels", patch_autofill_options_view),
@@ -360,6 +469,7 @@ PATCHES = [
     ("vault items table: Website, Updated, Created and Deleted columns", patch_vault_items_table),
     ("desktop: fork name in the title bar and About", patch_desktop_fork_marks),
     ("desktop: keep the scroll position when the vault refreshes", patch_desktop_keep_scroll),
+    ("vault items table: highlight the open item", patch_highlight_open_item),
 ]
 
 

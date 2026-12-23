@@ -6,6 +6,8 @@ import {
   CipherViewLikeUtils,
 } from "@bitwarden/common/vault/utils/cipher-view-like-utils";
 
+import { kyanetIsActiveCipher } from "./kyanet-active-cipher";
+
 /**
  * [kyanet patch] Extra columns for the vault items table: the website (the first URI in full),
  * when the item was last updated, and when it was created. Each is sortable and can be hidden
@@ -189,5 +191,7 @@ export function kyanetVaultColumns(i18nService: I18nService) {
     anyDeleted: kyanetAnyDeleted,
     sortByCreated: sortByKyanetCreationDate,
     sortByDeleted: sortByKyanetDeletionDate,
+    /** Whether the row is the item open in the side panel, to highlight it. */
+    isActive: kyanetIsActiveCipher,
   };
 }
