@@ -460,6 +460,32 @@ def patch_highlight_open_item(root: Path) -> None:
     write(root, vault_rel, vault)
 
 
+def patch_clear_selection_label(root: Path) -> None:
+    """Bulk actions bar: say in Japanese that the button clears the selection."""
+    html_rel = "libs/components/src/bulk-actions-bar/bulk-actions-bar.component.html"
+    html = read(root, html_rel)
+    label = '{{ "clear" | i18n }}'
+    if html.count(label) != 1:
+        raise PatchError(f"{html_rel}: the clear button's label was not found")
+    write(root, html_rel, html.replace(label, "{{ kyanetClearLabel }}"))
+
+    ts_rel = "libs/components/src/bulk-actions-bar/bulk-actions-bar.component.ts"
+    ts = read(root, ts_rel)
+    field = "  private readonly i18nService = inject(I18nService);\n"
+    if ts.count(field) != 1:
+        raise PatchError(f"{ts_rel}: the i18n service was not found")
+    ts = ts.replace(
+        field,
+        field
+        + "  // [kyanet patch]\n"
+        + "  protected readonly kyanetClearLabel = kyanetClearSelectionLabel(this.i18nService);\n",
+    )
+    ts = insert_import(
+        ts, 'import { kyanetClearSelectionLabel } from "./kyanet-clear-selection-label";'
+    )
+    write(root, ts_rel, ts)
+
+
 PATCHES = [
     ("copy new files", copy_new_files),
     ("autofill options: full URI and app labels", patch_autofill_options_view),
@@ -470,6 +496,7 @@ PATCHES = [
     ("desktop: fork name in the title bar and About", patch_desktop_fork_marks),
     ("desktop: keep the scroll position when the vault refreshes", patch_desktop_keep_scroll),
     ("vault items table: highlight the open item", patch_highlight_open_item),
+    ("bulk actions bar: clearer clear-selection label", patch_clear_selection_label),
 ]
 
 
