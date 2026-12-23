@@ -167,12 +167,14 @@ jobs:
       - name: Install Node dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Type-check the patched libraries
+      - name: Type-check the patched code and templates
         run: |
           npx tsc -p libs/common/tsconfig.json --noEmit
           npx tsc -p libs/angular/tsconfig.json --noEmit
           npx tsc -p libs/vault/tsconfig.json --noEmit
           npx tsc -p apps/desktop/tsconfig.json --noEmit
+          # tsc does not check Angular templates; the desktop build does, with strictTemplates.
+          npx ngc -p apps/desktop/tsconfig.json --noEmit
 
       - name: Test the patched code
         run: |
@@ -223,12 +225,14 @@ jobs:
       - name: Install Node dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Type-check the patched libraries
+      - name: Type-check the patched code and templates
         run: |
           npx tsc -p libs/common/tsconfig.json --noEmit
           npx tsc -p libs/angular/tsconfig.json --noEmit
           npx tsc -p libs/vault/tsconfig.json --noEmit
           npx tsc -p apps/desktop/tsconfig.json --noEmit
+          # tsc does not check Angular templates; the desktop build does, with strictTemplates.
+          npx ngc -p apps/desktop/tsconfig.json --noEmit
 
       - name: Test the patched code
         run: |

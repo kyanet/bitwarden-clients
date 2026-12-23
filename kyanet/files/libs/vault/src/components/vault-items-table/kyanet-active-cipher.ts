@@ -20,8 +20,11 @@ function activeCipherId(): string | null {
   return cipher.id ?? null;
 }
 
-/** Whether the item is the one open in the side panel. */
-export function kyanetIsActiveCipher(cipher: { id?: string | null }): boolean {
+/**
+ * Whether the item is the one open in the side panel. Takes any row: the table's rows are
+ * `CipherViewLike`, whose SDK form types its ID differently from `CipherView`.
+ */
+export function kyanetIsActiveCipher(cipher: { id?: unknown }): boolean {
   const id = activeCipherId();
   return id != null && cipher.id === id;
 }
