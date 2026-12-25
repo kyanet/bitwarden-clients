@@ -129,7 +129,7 @@ def patch_cipher_icon(root: Path) -> None:
 
 
 def patch_icon_component(root: Path) -> None:
-    """Favicon fallbacks next to the login page when the icons server has no icon."""
+    """Favicon fallbacks when the icons server has no icon, and registering what they find."""
     folder = "libs/angular/src/vault/components"
     html_rel = f"{folder}/icon.component.html"
     ts_rel = f"{folder}/icon.component.ts"
@@ -141,6 +141,12 @@ def patch_icon_component(root: Path) -> None:
     html = html.replace(
         handler, '(error)="kyanetRetryFavicon($event, cipher()) || onImageError()"'
     )
+    load_handler = '(load)="onImageLoad()"'
+    if html.count(load_handler) != 1:
+        raise PatchError(f"{html_rel}: expected exactly one {load_handler}")
+    html = html.replace(
+        load_handler, '(load)="onImageLoad(); kyanetRegisterIcon($event, cipher())"'
+    )
     write(root, html_rel, html)
 
     ts = read(root, ts_rel)
@@ -151,9 +157,12 @@ def patch_icon_component(root: Path) -> None:
         ts[: anchor.end()]
         + "\n  /** [kyanet patch] Tries favicons next to the login page when the icon fails. */\n"
         + "  protected readonly kyanetRetryFavicon = retryWithFaviconFallback;\n"
+        + "  /** [kyanet patch] Shares an icon the icons server lacks, when that is set up. */\n"
+        + "  protected readonly kyanetRegisterIcon = registerShownIcon;\n"
         + ts[anchor.end() :]
     )
     ts = insert_import(ts, 'import { retryWithFaviconFallback } from "./kyanet-favicon-fallback";')
+    ts = insert_import(ts, 'import { registerShownIcon } from "./kyanet-icon-register";')
     write(root, ts_rel, ts)
 
 
@@ -162,6 +171,7 @@ def patch_desktop_icon_fetcher(root: Path) -> None:
     main_rel = "apps/desktop/src/main.ts"
     main = read(root, main_rel)
     main = insert_import(main, 'import "./main/kyanet-icons.main";')
+    main = insert_import(main, 'import "./main/kyanet-icon-register.main";')
     main = insert_import(main, 'import "./main/kyanet-fork.main";')
     write(root, main_rel, main)
 

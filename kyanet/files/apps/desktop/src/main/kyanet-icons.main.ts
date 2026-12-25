@@ -1,7 +1,7 @@
 import * as path from "path";
 import { pathToFileURL } from "url";
 
-import { ipcMain } from "electron";
+import { ipcMain, IpcMainInvokeEvent } from "electron";
 import log from "electron-log";
 
 /**
@@ -39,7 +39,7 @@ export function isAppFrameUrl(url: string, bundleDir: string): boolean {
   return false;
 }
 
-const MAX_ICON_BYTES = 512 * 1024;
+export const MAX_ICON_BYTES = 512 * 1024;
 const TIMEOUT_MS = 10_000;
 const MAX_CACHE_ENTRIES = 500;
 /** The cache's total size limit, so many large icons can't use up memory. */
@@ -137,7 +137,8 @@ async function readAtMost(response: Response, maxBytes: number): Promise<Buffer 
 /** Fetches in progress, so that the same icon requested twice at once is fetched once. */
 const inFlight = new Map<string, Promise<string | null>>();
 
-function fetchIcon(url: string): Promise<string | null> {
+/** Returns the image at the URL as a `data:` URI, or `null`; each URL is fetched once per run. */
+export function fetchIcon(url: string): Promise<string | null> {
   if (cache.has(url)) {
     return Promise.resolve(cache.get(url) ?? null);
   }
@@ -186,11 +187,19 @@ function cacheIcon(url: string, dataUri: string | null): void {
   cacheBytes += size;
 }
 
-ipcMain.handle(KYANET_FETCH_ICON_CHANNEL, async (event, url: unknown) => {
+/** Whether a message came from the app's own window, and not from any other page or frame. */
+export function isFromApp(event: IpcMainInvokeEvent): boolean {
   const frameUrl = event.senderFrame?.url ?? "";
   if (event.senderFrame !== event.sender.mainFrame || !isAppFrameUrl(frameUrl, __dirname)) {
     // Only the scheme is logged: the frame's URL can hold vault data in its route.
     log.debug(`[kyanet] Icon request refused from a ${frameUrl.split(":")[0] || "unknown"} frame`);
+    return false;
+  }
+  return true;
+}
+
+ipcMain.handle(KYANET_FETCH_ICON_CHANNEL, async (event, url: unknown) => {
+  if (!isFromApp(event)) {
     return null;
   }
   if (!isFetchableIconUrl(url)) {
