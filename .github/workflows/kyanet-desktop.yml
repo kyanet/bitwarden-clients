@@ -138,6 +138,8 @@ jobs:
   test:
     name: Apply patches and test
     needs: check
+    # With nothing to release, this would only repeat a test that already passed.
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
