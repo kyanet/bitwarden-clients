@@ -135,6 +135,7 @@ export function retryWithFaviconFallback(
     image.dataset.kyanetFallbackKey = key;
     image.dataset.kyanetFallbackNext = "0";
     delete image.dataset.kyanetFallbackDone;
+    delete image.dataset.kyanetFoundAt;
   }
   if (image.dataset.kyanetFallbackDone != null) {
     return false;
@@ -164,6 +165,17 @@ export function retryWithFaviconFallback(
   return true;
 }
 
+/**
+ * [kyanet patch] Returns the URL of the candidate that an image shows for a login, or `null` when
+ * the image did not come from the login's candidates through the desktop app's bridge.
+ */
+export function getFoundIconUrl(image: HTMLImageElement, cipher: CipherViewLike): string | null {
+  const isForCipher = image.dataset.kyanetFallbackKey === getIconCandidates(cipher).join(" ");
+  return isForCipher && image.src.startsWith("data:image/")
+    ? (image.dataset.kyanetFoundAt ?? null)
+    : null;
+}
+
 async function loadThroughBridge(
   bridge: KyanetIconsBridge,
   image: HTMLImageElement,
@@ -182,6 +194,7 @@ async function loadThroughBridge(
     }
     if (dataUri != null && dataUri.startsWith("data:image/")) {
       image.dataset.kyanetFallbackDone = "";
+      image.dataset.kyanetFoundAt = candidate;
       image.src = dataUri;
       return;
     }

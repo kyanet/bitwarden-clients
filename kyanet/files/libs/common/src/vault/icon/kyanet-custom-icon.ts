@@ -11,11 +11,6 @@ function getCustomIconValue(cipher: CipherViewLike): string | undefined {
     ?.value?.trim();
 }
 
-/** [kyanet patch] Whether a login's icon is set by its custom field named "icon". */
-export function hasCustomIcon(cipher: CipherViewLike): boolean {
-  return !!getCustomIconValue(cipher);
-}
-
 /**
  * [kyanet patch] Returns the image for a login's icon from its custom field named "icon"
  * (case-insensitive), or `null` when it has none. The field's value may be:

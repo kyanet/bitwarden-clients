@@ -1,7 +1,4 @@
-import { readFileSync } from "fs";
-import * as path from "path";
-
-import { app, ipcMain } from "electron";
+import { ipcMain } from "electron";
 import log from "electron-log";
 
 import { fetchIcon, isFetchableIconUrl, isFromApp, MAX_ICON_BYTES } from "./kyanet-icons.main";
@@ -10,40 +7,76 @@ import { fetchIcon, isFetchableIconUrl, isFromApp, MAX_ICON_BYTES } from "./kyan
  * [kyanet patch] Registers icons that the official icons server lacks on the user's own icons
  * server (kyanet/bitwarden-icon-server), so that unpatched clients pointed at it show them too.
  *
- * Off unless the user creates the settings file below. Only the login's hostname and the image are
- * sent: no path, item name or account information. Hostnames are vault data, so they are never
- * logged, nor written to disk to remember what was sent.
+ * Does nothing unless the "icons server URL" of the app's environment settings is such a server,
+ * which it confirms by asking the server once. Without a key, only the login's hostname and the
+ * address of the favicon found are sent, and the server fetches the favicon itself. With the key
+ * that the user keeps in the vault, the image is sent, so any image can be registered.
+ *
+ * Hostnames and the key are vault data, so they are never logged nor written to disk.
  */
 
+export const KYANET_SUPPORTS_REGISTRATION_CHANNEL = "kyanet.supportsIconRegistration";
 export const KYANET_REGISTER_ICON_CHANNEL = "kyanet.registerIcon";
 
-/** In the app's data folder: `{ "url": "https://...", "token": "..." }`. */
-export const SETTINGS_FILE = "kyanet-icon-server.json";
+const DISCOVERY_PATH = "/.well-known/bitwarden-icon-server";
+const DISCOVERY_TIMEOUT_MS = 10_000;
+const REGISTER_TIMEOUT_MS = 30_000;
+/** How long to wait before asking again a server that could not be reached. */
+const DISCOVERY_RETRY_MS = 5 * 60_000;
+/** How long not to use a key that the server refused; the user may be setting it up. */
+const REFUSED_KEY_MS = 5 * 60_000;
+/** How many times to send an icon, over a run of the app, when the server fails. */
+const MAX_ATTEMPTS = 3;
 
-const TIMEOUT_MS = 30_000;
-
-export interface IconServerSettings {
-  url: string;
-  token: string;
+/** An icon that the app shows for a hostname. */
+export interface IconRegistration {
+  iconsUrl: string;
+  hostname: string;
+  /** The image shown: a `data:` URI or an http(s) URL. */
+  image: string;
+  /** Whether the image was set by the user, in the login's "icon" field. */
+  custom: boolean;
+  /** The address of the favicon, when the app found the image by itself. */
+  foundAt: string | null;
+  /** The key from the vault, if there is one. */
+  key: string | null;
 }
 
-/** Returns the settings in the file's text, or `null` when they aren't complete and valid. */
-export function parseSettings(text: string): IconServerSettings | null {
-  let settings: Partial<Record<keyof IconServerSettings, unknown>> | null;
+/**
+ * Returns the server's base URL, or `null` when it can't be a kyanet/bitwarden-icon-server: the
+ * official ones, which must not even be asked, and those without https, since the key is a secret.
+ */
+export function parseIconsUrl(iconsUrl: unknown): string | null {
   let url: URL;
   try {
-    // Windows' Notepad may save the file with a byte order mark.
-    settings = JSON.parse(text.replace(/^\uFEFF/, ""));
-    url = new URL(String(settings?.url));
+    url = new URL(String(iconsUrl));
   } catch {
     return null;
   }
-  const token = settings?.token;
-  // The token is a secret, so it may only travel over https.
-  if (url.protocol !== "https:" || typeof token !== "string" || !/^[\x21-\x7e]+$/.test(token)) {
+  const isOfficial = /(^|\.)bitwarden\.(com|net|eu|pw)$/.test(url.hostname);
+  return url.protocol !== "https:" || url.username !== "" || url.password !== "" || isOfficial
+    ? null
+    : url.origin + url.pathname.replace(/\/+$/, "");
+}
+
+/** Checks a message from the renderer. */
+export function parseRegistration(request: unknown): IconRegistration | null {
+  const { hostname, image, custom, foundAt, key, ...rest } = (request ?? {}) as Record<
+    keyof IconRegistration,
+    unknown
+  >;
+  const iconsUrl = parseIconsUrl(rest.iconsUrl);
+  if (iconsUrl == null || !isPublicHostname(hostname) || typeof image !== "string") {
     return null;
   }
-  return { url: url.origin + url.pathname.replace(/\/+$/, ""), token };
+  return {
+    iconsUrl,
+    hostname,
+    image,
+    custom: custom === true,
+    foundAt: isFetchableIconUrl(foundAt) && new URL(foundAt).port === "" ? foundAt : null,
+    key: typeof key === "string" && /^[\x21-\x7e]+$/.test(key) ? key : null,
+  };
 }
 
 /** Top-level names that only exist inside a local network (or Tor and I2P). */
@@ -89,91 +122,146 @@ export function decodeImageDataUri(dataUri: string): Uint8Array<ArrayBuffer> | n
   return bytes.length === 0 || bytes.length > MAX_ICON_BYTES ? null : bytes;
 }
 
-/** Sends icons to the server one at a time, and each hostname once per run of the app. */
+/** Sends icons to the server one at a time, and each once per run of the app. */
 export class IconRegistrar {
+  private readonly servers = new Map<string, { supported: Promise<boolean>; until: number }>();
   private readonly seen = new Set<string>();
+  private readonly attempts = new Map<string, number>();
+  private refused: { key: string; until: number } | null = null;
   private queue: Promise<void> = Promise.resolve();
-  private stopped = false;
 
-  constructor(
-    private readonly settings: IconServerSettings,
-    private readonly loadImage: (url: string) => Promise<string | null>,
-  ) {}
+  constructor(private readonly loadImage: (url: string) => Promise<string | null>) {}
 
-  /** `source` is the image shown for the hostname: a `data:` URI or an http(s) URL. */
-  register(hostname: unknown, source: unknown): Promise<void> {
-    if (
-      this.stopped ||
-      !isPublicHostname(hostname) ||
-      typeof source !== "string" ||
-      this.seen.has(hostname)
-    ) {
+  /** Whether the icons server is a kyanet/bitwarden-icon-server; each server is asked once. */
+  supports(iconsUrl: unknown): Promise<boolean> {
+    const url = parseIconsUrl(iconsUrl);
+    if (url == null) {
+      return Promise.resolve(false);
+    }
+    let server = this.servers.get(url);
+    if (server == null || Date.now() >= server.until) {
+      const asked = { supported: Promise.resolve(false), until: Infinity };
+      asked.supported = this.discover(url).catch(() => {
+        // Not known yet, for example because the network is down.
+        log.debug("[kyanet] The icons server could not be asked about registration");
+        asked.until = Date.now() + DISCOVERY_RETRY_MS;
+        return false;
+      });
+      this.servers.set(url, (server = asked));
+    }
+    return server.supported;
+  }
+
+  private async discover(url: string): Promise<boolean> {
+    const response = await fetch(url + DISCOVERY_PATH, {
+      redirect: "error",
+      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+    });
+    if (response.status >= 500) {
+      throw new Error("server error");
+    }
+    const answer = response.ok ? await response.json().catch((): null => null) : null;
+    const supported = answer?.service === "kyanet/bitwarden-icon-server" && answer.version === 1;
+    log.debug(`[kyanet] Icon registration: ${supported ? "supported" : "not supported"}`);
+    return supported;
+  }
+
+  register(request: unknown): Promise<void> {
+    const icon = parseRegistration(request);
+    if (icon == null) {
       return Promise.resolve();
     }
-    this.seen.add(hostname);
-    this.queue = this.queue
-      .then(() => this.send(hostname, source))
-      .catch((error) => {
+    const id = `${icon.iconsUrl} ${icon.hostname} ${icon.custom}`;
+    if (this.seen.has(id) || !this.canSend(icon)) {
+      return Promise.resolve();
+    }
+    this.seen.add(id);
+    this.queue = this.queue.then(async () => {
+      const isDone = await this.send(icon).catch((error) => {
         log.debug(`[kyanet] Icon not registered: ${error instanceof Error ? error.name : "error"}`);
+        return false;
       });
+      const attempts = (this.attempts.get(id) ?? 0) + 1;
+      this.attempts.set(id, attempts);
+      if (!isDone && attempts < MAX_ATTEMPTS) {
+        this.seen.delete(id); // Sent again the next time the icon is shown.
+      }
+    });
     return this.queue;
   }
 
-  private async send(hostname: string, source: string): Promise<void> {
-    if (this.stopped) {
-      return;
+  /** The key to use, or `null` when there is none or the server has just refused it. */
+  private usableKey(icon: IconRegistration): string | null {
+    const isRefused = this.refused?.key === icon.key && Date.now() < (this.refused?.until ?? 0);
+    return isRefused ? null : icon.key;
+  }
+
+  /** Without a key, the server only takes a favicon that it can find by itself. */
+  private canSend(icon: IconRegistration): boolean {
+    return this.usableKey(icon) != null || (!icon.custom && icon.foundAt != null);
+  }
+
+  /** Returns whether the server gave its final answer, so the icon need not be sent again. */
+  private async send(icon: IconRegistration): Promise<boolean> {
+    if (!(await this.supports(icon.iconsUrl)) || !this.canSend(icon)) {
+      return false;
     }
-    const dataUri = isFetchableIconUrl(source) ? await this.loadImage(source) : source;
-    const image = dataUri == null ? null : decodeImageDataUri(dataUri);
-    if (image == null) {
-      log.debug("[kyanet] Icon not registered: not a small image");
-      return;
-    }
-    const response = await fetch(`${this.settings.url}/icons/${hostname}`, {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${this.settings.token}`,
+    const key = this.usableKey(icon);
+    let status: number;
+    if (key != null) {
+      const dataUri = isFetchableIconUrl(icon.image)
+        ? await this.loadImage(icon.image)
+        : icon.image;
+      const image = decodeImageDataUri(dataUri ?? "");
+      if (image == null) {
+        log.debug("[kyanet] Icon not registered: not a small image");
+        return true;
+      }
+      status = await this.put(icon, `?kind=${icon.custom ? "custom" : "auto"}`, image, {
+        authorization: `Bearer ${key}`,
         "content-type": "application/octet-stream",
-      },
-      body: image,
-      // Never carry the token over to another address.
+      });
+    } else {
+      status = await this.put(icon, "", JSON.stringify({ icon: icon.foundAt }), {
+        "content-type": "application/json",
+      });
+    }
+
+    if (key != null && status === 401) {
+      this.refused = { key, until: Date.now() + REFUSED_KEY_MS };
+      log.warn("[kyanet] The icons server refused the key in the vault");
+      return this.canSend(icon) ? this.send(icon) : false;
+    }
+    return status < 500 && status !== 401 && status !== 429;
+  }
+
+  private async put(
+    icon: IconRegistration,
+    query: string,
+    body: string | Uint8Array<ArrayBuffer>,
+    headers: Record<string, string>,
+  ): Promise<number> {
+    const response = await fetch(`${icon.iconsUrl}/_register/${icon.hostname}${query}`, {
+      method: "PUT",
+      headers,
+      body,
+      // Never carry the key over to another address.
       redirect: "error",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(REGISTER_TIMEOUT_MS),
     });
     log.debug(`[kyanet] Icon registration: status ${response.status}`);
-    if (response.status === 401 || response.status === 403) {
-      // The token is wrong or was revoked: don't keep sending hostnames.
-      this.stopped = true;
-      log.warn("[kyanet] The icons server refused the token; icons are not registered");
-    }
+    return response.status;
   }
 }
 
-let registrar: IconRegistrar | null | undefined;
+const registrar = new IconRegistrar(fetchIcon);
 
-/** Reads the settings once, on the first icon; `null` when registration isn't set up. */
-function getRegistrar(): IconRegistrar | null {
-  if (registrar !== undefined) {
-    return registrar;
-  }
-  registrar = null;
-  let text: string;
-  try {
-    text = readFileSync(path.join(app.getPath("userData"), SETTINGS_FILE), "utf8");
-  } catch {
-    return registrar; // No settings file: the feature is off.
-  }
-  const settings = parseSettings(text);
-  if (settings == null) {
-    log.warn(`[kyanet] ${SETTINGS_FILE} is not valid; icons are not registered`);
-  } else {
-    registrar = new IconRegistrar(settings, fetchIcon);
-  }
-  return registrar;
-}
+ipcMain.handle(KYANET_SUPPORTS_REGISTRATION_CHANNEL, (event, iconsUrl: unknown) =>
+  isFromApp(event) ? registrar.supports(iconsUrl) : false,
+);
 
-ipcMain.handle(KYANET_REGISTER_ICON_CHANNEL, (event, hostname: unknown, source: unknown) => {
+ipcMain.handle(KYANET_REGISTER_ICON_CHANNEL, (event, request: unknown) => {
   if (isFromApp(event)) {
-    void getRegistrar()?.register(hostname, source);
+    void registrar.register(request);
   }
 });

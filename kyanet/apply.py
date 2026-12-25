@@ -157,12 +157,12 @@ def patch_icon_component(root: Path) -> None:
         ts[: anchor.end()]
         + "\n  /** [kyanet patch] Tries favicons next to the login page when the icon fails. */\n"
         + "  protected readonly kyanetRetryFavicon = retryWithFaviconFallback;\n"
-        + "  /** [kyanet patch] Shares an icon the icons server lacks, when that is set up. */\n"
-        + "  protected readonly kyanetRegisterIcon = registerShownIcon;\n"
+        + "  /** [kyanet patch] Registers an icon the icons server lacks, when it accepts them. */\n"
+        + "  protected readonly kyanetRegisterIcon = createIconRegistration();\n"
         + ts[anchor.end() :]
     )
     ts = insert_import(ts, 'import { retryWithFaviconFallback } from "./kyanet-favicon-fallback";')
-    ts = insert_import(ts, 'import { registerShownIcon } from "./kyanet-icon-register";')
+    ts = insert_import(ts, 'import { createIconRegistration } from "./kyanet-icon-register";')
     write(root, ts_rel, ts)
 
 

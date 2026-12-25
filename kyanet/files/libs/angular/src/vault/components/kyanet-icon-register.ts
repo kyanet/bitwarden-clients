@@ -1,14 +1,43 @@
+import { inject } from "@angular/core";
+import { catchError, firstValueFrom, of, switchMap, timeout } from "rxjs";
+
+import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { getUserId } from "@bitwarden/common/auth/services/account.service";
+import { EnvironmentService } from "@bitwarden/common/platform/abstractions/environment.service";
 import { Utils } from "@bitwarden/common/platform/misc/utils";
-import { hasCustomIcon } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
+import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
+import { CipherRepromptType } from "@bitwarden/common/vault/enums/cipher-reprompt-type";
+import { CipherType } from "@bitwarden/common/vault/enums/cipher-type";
+import { getCustomIconImage } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
+import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
 import {
   CipherViewLike,
   CipherViewLikeUtils,
 } from "@bitwarden/common/vault/utils/cipher-view-like-utils";
 
+import { getFoundIconUrl } from "./kyanet-favicon-fallback";
+
+/** [kyanet patch] An icon shown for a login that its entry on the icons server did not give. */
+export interface ShownIcon {
+  /** The image: a `data:` URI or an http(s) URL. */
+  image: string;
+  /** Whether it is the one set by the login's "icon" custom field. */
+  custom: boolean;
+  /** Where the favicon fallbacks found it. */
+  foundAt: string | null;
+}
+
 /** [kyanet patch] The desktop app's bridge to register icons from its main process. */
 interface KyanetRegisterBridge {
-  register?(hostname: string, source: string): Promise<void>;
+  supportsRegistration?(iconsUrl: string): Promise<boolean>;
+  register?(
+    request: ShownIcon & { iconsUrl: string; hostname: string; key: string | null },
+  ): Promise<void>;
 }
+
+/** The icons server ignores shorter keys. Only what fits in a header is accepted. */
+const KEY_PATTERN = /^[\x21-\x7e]{20,}$/;
+const VAULT_TIMEOUT_MS = 10_000;
 
 /**
  * [kyanet patch] Returns the hostname that unpatched clients ask the icons server about for a
@@ -23,24 +52,116 @@ export function getIconHostname(cipher: CipherViewLike): string | null {
   return isWebsite ? Utils.getHostname(uri) || null : null;
 }
 
+function isSameUrl(a: string, b: string): boolean {
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * [kyanet patch] Handles an icon image's load event: when the image shown did not come from the
- * icons server's entry for the login's own hostname, passes it to the main process, which registers
- * it on the user's icons server if one is set up. That is an image found by the favicon fallbacks
- * (always a `data:` URI in the desktop app) or one set by the "icon" custom field.
+ * [kyanet patch] Returns the icon an image shows for a login, or `null` when it is the icons
+ * server's own entry for the login's hostname, which there is no point in registering.
  */
-export function registerShownIcon(event: Event | null | undefined, cipher: CipherViewLike): void {
-  const bridge = (globalThis as { kyanetIcons?: KyanetRegisterBridge }).kyanetIcons;
-  const image = event?.target;
-  if (bridge?.register == null || !(image instanceof HTMLImageElement)) {
-    return;
+export function getShownIcon(
+  image: HTMLImageElement,
+  cipher: CipherViewLike,
+  iconsUrl: string,
+): ShownIcon | null {
+  const customImage = getCustomIconImage(cipher, iconsUrl);
+  if (customImage != null && isSameUrl(image.src, customImage)) {
+    const ownEntry = `${iconsUrl}/${getIconHostname(cipher)}/icon.png`;
+    return isSameUrl(customImage, ownEntry)
+      ? null
+      : { image: image.src, custom: true, foundAt: null };
   }
-  const source = image.src;
-  const isOwnImage =
-    source.startsWith("data:image/") || (hasCustomIcon(cipher) && /^https?:\/\//i.test(source));
-  const hostname = isOwnImage ? getIconHostname(cipher) : null;
-  if (hostname != null) {
-    // Registering must never affect the icon shown.
-    bridge.register(hostname, source).catch(() => {});
-  }
+  const foundAt = getFoundIconUrl(image, cipher);
+  return foundAt == null ? null : { image: image.src, custom: foundAt === customImage, foundAt };
+}
+
+/**
+ * [kyanet patch] Returns the key that lets the app register any image on the icons server: the
+ * password of the vault's login whose website is that server. Items that the user may not read
+ * freely are left out, and the user's own items come before an organization's.
+ */
+export function findRegistrationKey(ciphers: CipherView[], iconsUrl: string): string | null {
+  const host = Utils.getHost(iconsUrl);
+  const isForServer = (uri: string | null | undefined) =>
+    uri != null && !/^http:/i.test(uri.trim()) && Utils.getHost(uri.trim()) === host;
+  const items = ciphers.filter(
+    (cipher) =>
+      host != null &&
+      cipher.type === CipherType.Login &&
+      !cipher.isDeleted &&
+      cipher.archivedDate == null &&
+      cipher.reprompt === CipherRepromptType.None &&
+      cipher.viewPassword &&
+      KEY_PATTERN.test(cipher.login?.password ?? "") &&
+      cipher.login.uris?.some(({ uri }) => isForServer(uri)),
+  );
+  const item = items.find((cipher) => !cipher.organizationId) ?? items[0];
+  return item?.login.password ?? null;
+}
+
+/**
+ * [kyanet patch] Creates the handler of icon images' load events. When the image shown did not
+ * come from the icons server's entry for the login's own hostname, the handler passes it to the
+ * main process, which registers it on the icons server. That is an image found by the favicon
+ * fallbacks, or one set by the "icon" custom field.
+ *
+ * Nothing is registered, and the vault is not searched for a key, unless the main process confirms
+ * that the icons server is a kyanet/bitwarden-icon-server. Must be called in an injection context.
+ */
+export function createIconRegistration(): (
+  event: Event | null | undefined,
+  cipher: CipherViewLike,
+) => void {
+  const environmentService = inject(EnvironmentService);
+  // Optional, so that upstream's tests of the icon component need no change.
+  const cipherService = inject(CipherService, { optional: true });
+  const accountService = inject(AccountService, { optional: true });
+
+  const findKey = async (iconsUrl: string): Promise<string | null> => {
+    if (cipherService == null || accountService == null) {
+      return null;
+    }
+    const ciphers = await firstValueFrom(
+      accountService.activeAccount$.pipe(
+        getUserId,
+        switchMap((userId) => cipherService.cipherViews$(userId)),
+        timeout({ first: VAULT_TIMEOUT_MS }),
+        catchError(() => of([] as CipherView[])),
+      ),
+    );
+    return findRegistrationKey(ciphers ?? [], iconsUrl);
+  };
+
+  const register = async (
+    bridge: KyanetRegisterBridge,
+    image: HTMLImageElement,
+    cipher: CipherViewLike,
+  ): Promise<void> => {
+    const hostname = getIconHostname(cipher);
+    if (hostname == null) {
+      return;
+    }
+    const source = image.src;
+    const environment = await firstValueFrom(environmentService.environment$);
+    const iconsUrl = environment.getIconsUrl();
+    // The image element is reused for other logins, so it may have changed meanwhile.
+    const icon = image.src === source ? getShownIcon(image, cipher, iconsUrl) : null;
+    if (icon != null && (await bridge.supportsRegistration?.(iconsUrl))) {
+      await bridge.register?.({ ...icon, iconsUrl, hostname, key: await findKey(iconsUrl) });
+    }
+  };
+
+  return (event, cipher) => {
+    const bridge = (globalThis as { kyanetIcons?: KyanetRegisterBridge }).kyanetIcons;
+    const image = event?.target;
+    if (bridge?.register != null && image instanceof HTMLImageElement) {
+      // Registering must never affect the icon shown.
+      register(bridge, image, cipher).catch(() => {});
+    }
+  };
 }

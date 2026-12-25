@@ -1,3 +1,10 @@
+import { TestBed } from "@angular/core/testing";
+import { of } from "rxjs";
+
+import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+import { EnvironmentService } from "@bitwarden/common/platform/abstractions/environment.service";
+import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
+import { CipherRepromptType } from "@bitwarden/common/vault/enums/cipher-reprompt-type";
 import { CipherType } from "@bitwarden/common/vault/enums/cipher-type";
 import { FieldType } from "@bitwarden/common/vault/enums/field-type.enum";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
@@ -5,7 +12,17 @@ import { FieldView } from "@bitwarden/common/vault/models/view/field.view";
 import { LoginUriView } from "@bitwarden/common/vault/models/view/login-uri.view";
 import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
 
-import { getIconHostname, registerShownIcon } from "./kyanet-icon-register";
+import { getIconCandidates } from "./kyanet-favicon-fallback";
+import {
+  createIconRegistration,
+  findRegistrationKey,
+  getIconHostname,
+  getShownIcon,
+} from "./kyanet-icon-register";
+
+const ICONS_URL = "https://icons.example";
+const KEY = "test-key-0123456789abcdef";
+const DATA_URI = "data:image/png;base64,AQID";
 
 function createLogin(uri: string, icon?: string): CipherView {
   const cipher = new CipherView();
@@ -35,62 +52,192 @@ describe("getIconHostname (kyanet patch)", () => {
   });
 });
 
-describe("registerShownIcon (kyanet patch)", () => {
-  let register: jest.Mock;
+/** An image as the favicon fallbacks leave it. */
+function shown(src: string, cipher?: CipherView, foundAt?: string): HTMLImageElement {
+  const image = document.createElement("img");
+  image.src = src;
+  if (cipher != null) {
+    image.dataset.kyanetFallbackKey = getIconCandidates(cipher).join(" ");
+    image.dataset.kyanetFoundAt = foundAt;
+  }
+  return image;
+}
 
-  const loaded = (src: string) => {
-    const image = document.createElement("img");
-    image.src = src;
-    return { target: image } as unknown as Event;
+describe("getShownIcon (kyanet patch)", () => {
+  const FOUND_AT = "https://a.example.com/favicon.ico";
+
+  it("is the image found by the fallbacks, with its address", () => {
+    const cipher = createLogin("https://a.example.com/");
+    expect(getShownIcon(shown(DATA_URI, cipher, FOUND_AT), cipher, ICONS_URL)).toEqual({
+      image: DATA_URI,
+      custom: false,
+      foundAt: FOUND_AT,
+    });
+  });
+
+  it.each(["https://cdn.example/icon.png", DATA_URI])(
+    "is custom for the icon field's %p",
+    (icon) => {
+      const cipher = createLogin("https://a.example.com/", icon);
+      expect(getShownIcon(shown(icon), cipher, ICONS_URL)).toMatchObject({
+        image: icon,
+        custom: true,
+      });
+    },
+  );
+
+  it("is custom for another site's icon set by the icon field", () => {
+    const cipher = createLogin("https://a.example.com/", "b.example.com");
+    const image = `${ICONS_URL}/b.example.com/icon.png`;
+    expect(getShownIcon(shown(image), cipher, ICONS_URL)).toMatchObject({ image, custom: true });
+  });
+
+  it("is custom when the icon field's URL was loaded through the main process", () => {
+    const icon = "https://cdn.example/icon.png";
+    const cipher = createLogin("https://a.example.com/", icon);
+    expect(getShownIcon(shown(DATA_URI, cipher, icon), cipher, ICONS_URL)?.custom).toBe(true);
+    expect(getShownIcon(shown(DATA_URI, cipher, FOUND_AT), cipher, ICONS_URL)?.custom).toBe(false);
+  });
+
+  it("is nothing for the icons server's own entry", () => {
+    const entry = `${ICONS_URL}/a.example.com/icon.png`;
+    const uri = "https://a.example.com/";
+    expect(getShownIcon(shown(entry), createLogin(uri), ICONS_URL)).toBeNull();
+    expect(getShownIcon(shown(entry), createLogin(uri, "a.example.com"), ICONS_URL)).toBeNull();
+  });
+
+  it("is nothing for an image left from another login", () => {
+    const other = createLogin("https://b.example.com/");
+    const image = shown(DATA_URI, other, "https://b.example.com/favicon.ico");
+    expect(getShownIcon(image, createLogin("https://a.example.com/"), ICONS_URL)).toBeNull();
+  });
+});
+
+describe("findRegistrationKey (kyanet patch)", () => {
+  const keyItem = (over: Partial<CipherView> = {}, uri = ICONS_URL, password = KEY) => {
+    const cipher = createLogin(uri);
+    cipher.login.password = password;
+    return Object.assign(cipher, over);
   };
 
+  it.each([ICONS_URL, `${ICONS_URL}/`, " icons.example "])("finds the item for %p", (uri) => {
+    expect(
+      findRegistrationKey([createLogin("https://a.example"), keyItem({}, uri)], ICONS_URL),
+    ).toBe(KEY);
+  });
+
+  it("prefers the user's own item to an organization's", () => {
+    const shared = keyItem({ organizationId: "org" }, ICONS_URL, "shared-key-0123456789");
+    expect(findRegistrationKey([shared, keyItem()], ICONS_URL)).toBe(KEY);
+    expect(findRegistrationKey([shared], ICONS_URL)).toBe("shared-key-0123456789");
+  });
+
+  it.each<[string, CipherView]>([
+    ["another host", keyItem({}, "https://icons.example.com")],
+    ["a parent domain", keyItem({}, "https://example")],
+    ["another port", keyItem({}, "https://icons.example:8443")],
+    ["an http address", keyItem({}, "http://icons.example")],
+    ["a short password", keyItem({}, ICONS_URL, "short")],
+    ["a password that is not a key", keyItem({}, ICONS_URL, "a pass phrase with spaces")],
+    ["an item in the trash", keyItem({ deletedDate: new Date() })],
+    ["an archived item", keyItem({ archivedDate: new Date() })],
+    [
+      "an item that asks for the master password",
+      keyItem({ reprompt: CipherRepromptType.Password }),
+    ],
+    ["an item whose password is hidden", keyItem({ viewPassword: false })],
+  ])("ignores %s", (_, cipher) => {
+    expect(findRegistrationKey([cipher], ICONS_URL)).toBeNull();
+  });
+});
+
+describe("createIconRegistration (kyanet patch)", () => {
+  const cipher = createLogin("https://a.example.com/x");
+  const foundAt = "https://a.example.com/favicon.ico";
+  let bridge: { supportsRegistration: jest.Mock; register: jest.Mock };
+  let cipherViews$: jest.Mock;
+
+  const load = async (image: HTMLImageElement, login = cipher) => {
+    const handler = TestBed.runInInjectionContext(() => createIconRegistration());
+    handler({ target: image } as unknown as Event, login);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  const configure = (providers: unknown[]) =>
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: EnvironmentService,
+          useValue: { environment$: of({ getIconsUrl: () => ICONS_URL }) },
+        },
+        ...(providers as []),
+      ],
+    });
+
   beforeEach(() => {
-    register = jest.fn().mockResolvedValue(undefined);
-    (globalThis as any).kyanetIcons = { register };
+    bridge = {
+      supportsRegistration: jest.fn().mockResolvedValue(true),
+      register: jest.fn().mockResolvedValue(undefined),
+    };
+    (globalThis as any).kyanetIcons = bridge;
+    const keyItem = createLogin(ICONS_URL);
+    keyItem.login.password = KEY;
+    cipherViews$ = jest.fn().mockReturnValue(of([keyItem]));
   });
 
   afterEach(() => {
     delete (globalThis as any).kyanetIcons;
   });
 
-  it("passes on an image found by the fallbacks", () => {
-    registerShownIcon(loaded("data:image/png;base64,AQID"), createLogin("https://a.example.com/x"));
-    expect(register).toHaveBeenCalledWith("a.example.com", "data:image/png;base64,AQID");
+  const withVault = () =>
+    configure([
+      { provide: CipherService, useValue: { cipherViews$ } },
+      { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
+    ]);
+
+  it("passes on the icon and the vault's key", async () => {
+    withVault();
+    await load(shown(DATA_URI, cipher, foundAt));
+    expect(bridge.supportsRegistration).toHaveBeenCalledWith(ICONS_URL);
+    expect(cipherViews$).toHaveBeenCalledWith("user");
+    expect(bridge.register).toHaveBeenCalledWith({
+      iconsUrl: ICONS_URL,
+      hostname: "a.example.com",
+      image: DATA_URI,
+      custom: false,
+      foundAt,
+      key: KEY,
+    });
   });
 
-  it("passes on the icon field's image", () => {
-    const icon = "https://example.com/app/favicon.ico";
-    registerShownIcon(loaded(icon), createLogin("https://a.example.com/", icon));
-    expect(register).toHaveBeenCalledWith("a.example.com", icon);
+  it("passes on the icon without a key when the vault can't be read", async () => {
+    configure([]);
+    await load(shown(DATA_URI, cipher, foundAt));
+    expect(bridge.register).toHaveBeenCalledWith(expect.objectContaining({ key: null }));
   });
 
-  it("does not pass on an icon that came from the icons server", () => {
-    registerShownIcon(
-      loaded("https://icons.example/a.example.com/icon.png"),
-      createLogin("https://a.example.com/"),
-    );
-    expect(register).not.toHaveBeenCalled();
+  it("neither registers nor reads the vault when the server does not accept icons", async () => {
+    withVault();
+    bridge.supportsRegistration.mockResolvedValue(false);
+    await load(shown(DATA_URI, cipher, foundAt));
+    expect(cipherViews$).not.toHaveBeenCalled();
+    expect(bridge.register).not.toHaveBeenCalled();
   });
 
-  it("does nothing for an app", () => {
-    registerShownIcon(
-      loaded("data:image/png;base64,AQID"),
-      createLogin("androidapp://com.example"),
-    );
-    expect(register).not.toHaveBeenCalled();
+  it("does not even ask the server about its own entry or an app", async () => {
+    withVault();
+    await load(shown(`${ICONS_URL}/a.example.com/icon.png`));
+    const app = createLogin("androidapp://com.example");
+    await load(shown(DATA_URI, app, "https://example.com/favicon.ico"), app);
+    expect(bridge.supportsRegistration).not.toHaveBeenCalled();
   });
 
-  it("does nothing outside the desktop app", () => {
+  it("does nothing outside the desktop app, and ignores failures", async () => {
+    withVault();
+    bridge.register.mockRejectedValue(new Error("no handler"));
+    await load(shown(DATA_URI, cipher, foundAt));
+    expect(bridge.register).toHaveBeenCalledTimes(1);
     delete (globalThis as any).kyanetIcons;
-    expect(() =>
-      registerShownIcon(loaded("data:image/png;base64,AQID"), createLogin("https://a.example.com")),
-    ).not.toThrow();
-  });
-
-  it("ignores a failure", async () => {
-    register.mockRejectedValue(new Error("no handler"));
-    registerShownIcon(loaded("data:image/png;base64,AQID"), createLogin("https://a.example.com"));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(register).toHaveBeenCalledTimes(1);
+    await load(shown(DATA_URI, cipher, foundAt));
   });
 });
