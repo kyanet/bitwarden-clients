@@ -18,11 +18,19 @@ import {
   findRegistrationKey,
   getIconHostname,
   getShownIcon,
+  isSeparateIconsServer,
 } from "./kyanet-icon-register";
 
 const ICONS_URL = "https://icons.example";
 const KEY = "test-key-0123456789abcdef";
 const DATA_URI = "data:image/png;base64,AQID";
+
+const environment = (icons: string, vault = "https://vault.example", api = `${vault}/api`) => ({
+  getIconsUrl: () => icons,
+  getWebVaultUrl: () => vault,
+  getApiUrl: () => api,
+  getIdentityUrl: () => `${vault}/identity`,
+});
 
 function createLogin(uri: string, icon?: string): CipherView {
   const cipher = new CipherView();
@@ -151,6 +159,19 @@ describe("findRegistrationKey (kyanet patch)", () => {
   });
 });
 
+describe("isSeparateIconsServer (kyanet patch)", () => {
+  it.each([
+    [environment(ICONS_URL), true],
+    [environment(ICONS_URL, "https://vault.bitwarden.com"), true],
+    [environment("https://vault.example/icons"), false],
+    [environment("https://VAULT.example:8443"), false],
+    [environment("https://api.example", "https://vault.example", "https://api.example"), false],
+    [environment(""), false],
+  ])("case %#", (urls, expected) => {
+    expect(isSeparateIconsServer(urls)).toBe(expected);
+  });
+});
+
 describe("createIconRegistration (kyanet patch)", () => {
   const cipher = createLogin("https://a.example.com/x");
   const foundAt = "https://a.example.com/favicon.ico";
@@ -163,12 +184,12 @@ describe("createIconRegistration (kyanet patch)", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   };
 
-  const configure = (providers: unknown[]) =>
+  const configure = (providers: unknown[], iconsUrl = ICONS_URL, vaultUrl?: string) =>
     TestBed.configureTestingModule({
       providers: [
         {
           provide: EnvironmentService,
-          useValue: { environment$: of({ getIconsUrl: () => ICONS_URL }) },
+          useValue: { environment$: of(environment(iconsUrl, vaultUrl)) },
         },
         ...(providers as []),
       ],
@@ -189,11 +210,15 @@ describe("createIconRegistration (kyanet patch)", () => {
     delete (globalThis as any).kyanetIcons;
   });
 
-  const withVault = () =>
-    configure([
-      { provide: CipherService, useValue: { cipherViews$ } },
-      { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
-    ]);
+  const withVault = (iconsUrl?: string, vaultUrl?: string) =>
+    configure(
+      [
+        { provide: CipherService, useValue: { cipherViews$ } },
+        { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
+      ],
+      iconsUrl,
+      vaultUrl,
+    );
 
   it("passes on the icon and the vault's key", async () => {
     withVault();
@@ -213,6 +238,17 @@ describe("createIconRegistration (kyanet patch)", () => {
   it("passes on the icon without a key when the vault can't be read", async () => {
     configure([]);
     await load(shown(DATA_URI, cipher, foundAt));
+    expect(bridge.register).toHaveBeenCalledWith(expect.objectContaining({ key: null }));
+  });
+
+  it("never takes a password from the vault for a server on the vault's own host", async () => {
+    const vaultUrl = "https://vault.example";
+    const vaultLogin = createLogin(vaultUrl);
+    vaultLogin.login.password = "a-long-master-password-123";
+    cipherViews$.mockReturnValue(of([vaultLogin]));
+    withVault(`${vaultUrl}/icons`, vaultUrl);
+    await load(shown(DATA_URI, cipher, foundAt));
+    expect(cipherViews$).not.toHaveBeenCalled();
     expect(bridge.register).toHaveBeenCalledWith(expect.objectContaining({ key: null }));
   });
 

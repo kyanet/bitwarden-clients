@@ -3,7 +3,10 @@ import { catchError, firstValueFrom, of, switchMap, timeout } from "rxjs";
 
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { getUserId } from "@bitwarden/common/auth/services/account.service";
-import { EnvironmentService } from "@bitwarden/common/platform/abstractions/environment.service";
+import {
+  Environment,
+  EnvironmentService,
+} from "@bitwarden/common/platform/abstractions/environment.service";
 import { Utils } from "@bitwarden/common/platform/misc/utils";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
 import { CipherRepromptType } from "@bitwarden/common/vault/enums/cipher-reprompt-type";
@@ -105,6 +108,24 @@ export function findRegistrationKey(ciphers: CipherView[], iconsUrl: string): st
 }
 
 /**
+ * [kyanet patch] Whether the icons server has a host of its own, apart from the Bitwarden server.
+ * A self-hosted server's icons are by default on the same host as its web vault, where the vault's
+ * login for that host may well hold the master password, which must never be sent as a key. Ports
+ * are ignored, since they don't make it another machine.
+ */
+export function isSeparateIconsServer(
+  environment: Pick<Environment, "getIconsUrl" | "getWebVaultUrl" | "getApiUrl" | "getIdentityUrl">,
+): boolean {
+  const hostname = Utils.getHostname(environment.getIconsUrl());
+  return (
+    !!hostname &&
+    ![environment.getWebVaultUrl(), environment.getApiUrl(), environment.getIdentityUrl()].some(
+      (url) => Utils.getHostname(url) === hostname,
+    )
+  );
+}
+
+/**
  * [kyanet patch] Creates the handler of icon images' load events. When the image shown did not
  * come from the icons server's entry for the login's own hostname, the handler passes it to the
  * main process, which registers it on the icons server. That is an image found by the favicon
@@ -152,7 +173,8 @@ export function createIconRegistration(): (
     // The image element is reused for other logins, so it may have changed meanwhile.
     const icon = image.src === source ? getShownIcon(image, cipher, iconsUrl) : null;
     if (icon != null && (await bridge.supportsRegistration?.(iconsUrl))) {
-      await bridge.register?.({ ...icon, iconsUrl, hostname, key: await findKey(iconsUrl) });
+      const key = isSeparateIconsServer(environment) ? await findKey(iconsUrl) : null;
+      await bridge.register?.({ ...icon, iconsUrl, hostname, key });
     }
   };
 
