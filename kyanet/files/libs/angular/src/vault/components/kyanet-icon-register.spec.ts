@@ -49,6 +49,7 @@ describe("getIconHostname (kyanet patch)", () => {
   it.each([
     ["https://login.example.com/app?x=1", "login.example.com"],
     ["http://nas.example:8080/", "nas.example"],
+    ["http://10.1.1.2:8080/", "10.1.1.2"],
     ["example.com/login", "example.com"],
     ["androidapp://com.example.app", null],
     ["iosapp://com.example.app", null],

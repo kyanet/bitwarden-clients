@@ -66,7 +66,11 @@ export function parseRegistration(request: unknown): IconRegistration | null {
     unknown
   >;
   const iconsUrl = parseIconsUrl(rest.iconsUrl);
-  if (iconsUrl == null || !isPublicHostname(hostname) || typeof image !== "string") {
+  if (iconsUrl == null || !isHostname(hostname) || typeof image !== "string") {
+    return null;
+  }
+  // Hosts inside a local network are only registered when the user chose their icon.
+  if (custom !== true && !isPublicHostname(hostname)) {
     return null;
   }
   return {
@@ -97,19 +101,25 @@ const PRIVATE_SUFFIXES = new Set([
   "i2p",
 ]);
 
-/** Whether a hostname is a public one: not an IP address or a name inside a local network. */
-export function isPublicHostname(hostname: unknown): hostname is string {
+/** Whether it is a hostname with a dot, or an IPv4 address; clients ask for no other icons. */
+export function isHostname(hostname: unknown): hostname is string {
   if (typeof hostname !== "string" || hostname.length > 253) {
     return false;
   }
   const labels = hostname.split(".");
-  const suffix = labels[labels.length - 1];
   return (
     labels.length >= 2 &&
-    labels.every((label) => /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/.test(label)) &&
-    /^[a-z]/.test(suffix) &&
-    !PRIVATE_SUFFIXES.has(suffix)
+    labels.every((label) => /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/.test(label))
   );
+}
+
+/** Whether a hostname is a public one: not an IP address or a name inside a local network. */
+export function isPublicHostname(hostname: unknown): hostname is string {
+  if (!isHostname(hostname)) {
+    return false;
+  }
+  const suffix = hostname.slice(hostname.lastIndexOf(".") + 1);
+  return /^[a-z]/.test(suffix) && !PRIVATE_SUFFIXES.has(suffix);
 }
 
 /** Returns the bytes of a base64 `data:` image, or `null` when it is something else or too big. */

@@ -39,6 +39,16 @@ const icon = (over: Partial<IconRegistration> = {}): IconRegistration => ({
 });
 
 describe("kyanet icon registration", () => {
+  it("accepts a host in a local network only with an icon chosen by the user", () => {
+    for (const hostname of ["10.1.1.2", "nas.local"]) {
+      expect(parseRegistration(icon({ hostname }))).toBeNull();
+      expect(parseRegistration(icon({ hostname, custom: true }))?.hostname).toBe(hostname);
+    }
+    for (const hostname of ["nas", "../x", "a/b.local", "10.1.1.2:8080", "[::1]", undefined]) {
+      expect(parseRegistration({ ...icon({ custom: true }), hostname })).toBeNull();
+    }
+  });
+
   it.each([
     ["https://icons.example/", ICONS_URL],
     ["https://vault.example/icons", "https://vault.example/icons"],
@@ -184,6 +194,14 @@ describe("kyanet icon registration", () => {
       expect(put).not.toHaveBeenCalled();
       await registrar.register(icon({ custom: true, key: KEY }));
       expect(put).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends the icon field's image for a host in a local network only with a key", async () => {
+      await registrar.register(icon({ hostname: "10.1.1.2", custom: true }));
+      await registrar.register(icon({ hostname: "10.1.1.2", key: KEY }));
+      expect(put).not.toHaveBeenCalled();
+      await registrar.register(icon({ hostname: "10.1.1.2", custom: true, key: KEY }));
+      expect(put.mock.calls[0][0]).toBe("https://icons.example/_register/10.1.1.2?kind=custom");
     });
 
     it("sends each icon once, and nothing that isn't an image", async () => {
