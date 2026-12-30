@@ -167,6 +167,33 @@ describe("buildCipherIcon for app URIs with the kyanet patch", () => {
   });
 });
 
+describe("buildCipherIcon for logins with several URIs (kyanet patch)", () => {
+  const imageFor = (...uris: string[]) => {
+    const cipher = createLogin(uris[0]);
+    cipher.login.uris = uris.map((uri) => Object.assign(new LoginUriView(), { uri }));
+    return buildCipherIcon(iconsServerUrl, cipher, true).image;
+  };
+
+  it("uses the first website, before a website guessed from an app", () => {
+    const expected = `${iconsServerUrl}/login.example.org/icon.png`;
+    expect(imageFor("androidapp://com.example.app", "https://login.example.org/x")).toBe(expected);
+    expect(imageFor("ssh://a.example", "login.example.org")).toBe(expected);
+    expect(imageFor("https://login.example.org", "https://b.example")).toBe(expected);
+  });
+
+  it("guesses from any app when there is no website", () => {
+    expect(imageFor("ssh://a.example", "androidapp://com.example.app")).toBe(
+      `${iconsServerUrl}/example.com/icon.png`,
+    );
+  });
+
+  it("does not take a regular expression for a website", () => {
+    expect(imageFor("androidapp://com.example.app", "^https://.*\\.example\\.org/")).toBe(
+      `${iconsServerUrl}/example.com/icon.png`,
+    );
+  });
+});
+
 describe("the default icon for app logins (kyanet patch)", () => {
   it("is a phone for an Android or iOS app, when no image is found", () => {
     expect(buildCipherIcon(iconsServerUrl, createLogin("androidapp://example"), true).icon).toBe(

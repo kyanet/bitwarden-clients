@@ -1,34 +1,42 @@
 import { Utils } from "@bitwarden/common/platform/misc/utils";
 import {
   getCustomIconImage,
+  getIconUris,
   guessDomainFromAppUri,
 } from "@bitwarden/common/vault/icon/kyanet-custom-icon";
-import {
-  CipherViewLike,
-  CipherViewLikeUtils,
-} from "@bitwarden/common/vault/utils/cipher-view-like-utils";
+import { CipherViewLike } from "@bitwarden/common/vault/utils/cipher-view-like-utils";
 
 /** [kyanet patch] How many folders up from the login page to look for a favicon. */
 const MAX_FOLDER_LEVELS = 4;
 
 /**
  * [kyanet patch] Returns the favicon URLs to try, in order, when the icon from the icons server
- * fails to load: `favicon.ico` in the folder of the login's first website URI, then in each folder
- * above it, up to the site root.
+ * fails to load: those of each of the login's websites, then those of its apps, whose websites are
+ * only guessed.
+ */
+export function getFaviconFallbacks(cipher: CipherViewLike): string[] {
+  const uris = getIconUris(cipher);
+  const isApp = (uri: string) => guessDomainFromAppUri(uri) != null;
+  const ordered = [...uris.filter((uri) => !isApp(uri)), ...uris.filter(isApp)];
+  return [...new Set(ordered.flatMap(getUriFallbacks))];
+}
+
+/**
+ * Returns the favicon URLs to try for one URI: `favicon.ico` in the folder of the website's page,
+ * then in each folder above it, up to the site root.
  *
  * The icons server only looks for a favicon at the root of the site, so it misses sites that keep
  * it next to their login page (e.g. `https://biz.example.co.jp/web/favicon.ico` for
  * `https://biz.example.co.jp/web/id/login`). These URLs are loaded by the app directly, only for
  * logins whose icon the icons server could not find.
  */
-export function getFaviconFallbacks(cipher: CipherViewLike): string[] {
-  const uri = CipherViewLikeUtils.uri(cipher);
+function getUriFallbacks(uri: string): string[] {
   const appDomain = guessDomainFromAppUri(uri);
   if (appDomain != null) {
     // An app has no login page: try the root of the website guessed from its ID.
     return [`https://${appDomain}/favicon.ico`, `https://www.${appDomain}/favicon.ico`];
   }
-  if (!uri || !/^https?:\/\//i.test(uri)) {
+  if (!/^https?:\/\//i.test(uri)) {
     return [];
   }
 

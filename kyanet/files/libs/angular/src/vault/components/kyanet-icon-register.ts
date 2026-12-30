@@ -80,7 +80,14 @@ export function getShownIcon(
       : { image: image.src, custom: true, foundAt: null };
   }
   const foundAt = getFoundIconUrl(image, cipher);
-  return foundAt == null ? null : { image: image.src, custom: foundAt === customImage, foundAt };
+  if (foundAt == null) {
+    return null;
+  }
+  const custom = foundAt === customImage;
+  // An icon found through another of the login's URIs may be of another site. Registered, it would
+  // show up on every login for this hostname, on every device.
+  const isSameSite = Utils.getDomain(foundAt) === Utils.getDomain(getIconHostname(cipher));
+  return custom || isSameSite ? { image: image.src, custom, foundAt } : null;
 }
 
 /**

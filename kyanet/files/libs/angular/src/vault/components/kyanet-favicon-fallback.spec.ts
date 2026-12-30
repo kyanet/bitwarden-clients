@@ -20,13 +20,11 @@ function withIconField(cipher: CipherView, value: string): CipherView {
   return cipher;
 }
 
-function createLogin(uri: string): CipherView {
+function createLogin(...uris: string[]): CipherView {
   const cipher = new CipherView();
   cipher.type = CipherType.Login;
   cipher.login = new LoginView();
-  const loginUri = new LoginUriView();
-  loginUri.uri = uri;
-  cipher.login.uris = [loginUri];
+  cipher.login.uris = uris.map((uri) => Object.assign(new LoginUriView(), { uri }));
   return cipher;
 }
 
@@ -108,6 +106,28 @@ describe("getFaviconFallbacks for apps (kyanet patch)", () => {
       "https://example.co.jp/favicon.ico",
       "https://www.example.co.jp/favicon.ico",
     ]);
+  });
+});
+
+describe("getFaviconFallbacks for logins with several URIs (kyanet patch)", () => {
+  it("tries every website in order, then the apps, without repeating a URL", () => {
+    const cipher = createLogin(
+      "androidapp://com.example.app",
+      "https://a.example/login",
+      "https://a.example/other",
+      "https://b.example/",
+    );
+    expect(getFaviconFallbacks(cipher)).toEqual([
+      "https://a.example/favicon.ico",
+      "https://b.example/favicon.ico",
+      "https://example.com/favicon.ico",
+      "https://www.example.com/favicon.ico",
+    ]);
+  });
+
+  it("stops at the fifth URI", () => {
+    const uris = [1, 2, 3, 4, 5, 6].map((i) => `https://site${i}.example/`);
+    expect(getFaviconFallbacks(createLogin(...uris))).toHaveLength(5);
   });
 });
 

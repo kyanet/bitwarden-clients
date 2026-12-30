@@ -108,6 +108,18 @@ describe("getShownIcon (kyanet patch)", () => {
     expect(getShownIcon(shown(DATA_URI, cipher, FOUND_AT), cipher, ICONS_URL)?.custom).toBe(false);
   });
 
+  it("is nothing for an icon found on another site through a later URI", () => {
+    const cipher = createLogin("https://a.example.com/");
+    cipher.login.uris.push(
+      Object.assign(new LoginUriView(), { uri: "https://other.example.org/" }),
+      Object.assign(new LoginUriView(), { uri: "https://b.example.com/" }),
+    );
+    const at = (foundAt: string) =>
+      getShownIcon(shown(DATA_URI, cipher, foundAt), cipher, ICONS_URL)?.foundAt;
+    expect(at("https://other.example.org/favicon.ico")).toBeUndefined();
+    expect(at("https://b.example.com/favicon.ico")).toBe("https://b.example.com/favicon.ico");
+  });
+
   it("is nothing for the icons server's own entry", () => {
     const entry = `${ICONS_URL}/a.example.com/icon.png`;
     const uri = "https://a.example.com/";

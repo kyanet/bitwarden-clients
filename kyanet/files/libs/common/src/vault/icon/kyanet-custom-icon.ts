@@ -104,10 +104,35 @@ export function guessDomainFromAppUri(uri: string | null | undefined): string | 
     : guessDomainFromAppId(lowerUri.slice(prefix.length).split(/[/?#]/)[0]);
 }
 
+/** [kyanet patch] How many of a login's URIs are used to look for its icon. */
+const MAX_ICON_URIS = 5;
+
+/** [kyanet patch] Returns a login's URIs that may give it an icon, in order. */
+export function getIconUris(cipher: CipherViewLike): string[] {
+  const uris = (CipherViewLikeUtils.getLogin(cipher)?.uris ?? []) as { uri?: string | null }[];
+  return uris
+    .map(({ uri }) => uri?.trim() ?? "")
+    .filter((uri) => uri !== "")
+    .slice(0, MAX_ICON_URIS);
+}
+
+/**
+ * Returns the hostname of a website's URI, or `null` for anything else, such as an app or a
+ * regular expression that matches websites.
+ */
+function getWebsiteHostname(uri: string): string | null {
+  if (!/^(https?:\/\/)?[a-z0-9_-]+(\.[a-z0-9_-]+)+([:/?#]|$)/i.test(uri)) {
+    return null;
+  }
+  const hostname = Utils.getHostname(uri);
+  return hostname && !/\.(onion|i2p)$/.test(hostname) ? hostname : null;
+}
+
 /**
  * [kyanet patch] Returns the image for a login's icon set by the kyanet patches, or `null` to use
- * the upstream logic: the "icon" custom field first, then, for a login whose URI is an Android or
- * iOS app, the favicon of the website guessed from the app's ID.
+ * the upstream logic, which only knows the first URI: the "icon" custom field first, then, for a
+ * login whose first URI is not a website, the favicon of the first URI that is one, or else of the
+ * website guessed from an Android or iOS app's ID.
  */
 export function getKyanetIconImage(
   cipher: CipherViewLike,
@@ -117,8 +142,15 @@ export function getKyanetIconImage(
   if (customIcon != null || iconsServerUrl == null) {
     return customIcon;
   }
-  const domain = guessDomainFromAppUri(CipherViewLikeUtils.uri(cipher));
-  return domain == null ? null : `${iconsServerUrl}/${domain}/icon.png`;
+  const uris = getIconUris(cipher);
+  const hostnames = uris.map(getWebsiteHostname);
+  if (hostnames[0] != null) {
+    return null;
+  }
+  const host =
+    hostnames.find((hostname) => hostname != null) ??
+    uris.map(guessDomainFromAppUri).find((domain) => domain != null);
+  return host == null ? null : `${iconsServerUrl}/${host}/icon.png`;
 }
 
 /**
